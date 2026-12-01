@@ -123,7 +123,14 @@ export default async function Listing({
     <div className="wrap page-shell">
       <PageIntro {...config} />
       {section === "legacy" ? (
-        <Archive records={result.docs as any} />
+        <>
+          <div className="presidential-home-actions">
+            <Link className="btn-primary" href="/presidents">
+              Presidents directory
+            </Link>
+          </div>
+          <Archive records={result.docs as any} />
+        </>
       ) : (
         <>
           <form className="list-controls" role="search">

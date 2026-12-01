@@ -1,89 +1,145 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
-import type { RecordData } from "@/lib/domain";
-export function Archive({ records }: { records: RecordData[] }) {
-  const [query, setQuery] = useState(""),
-    [limit, setLimit] = useState(6);
+import { useId, useState } from "react";
+import {
+  fullSession,
+  presidentPath,
+  type PresidentialRecord,
+} from "@/lib/presidents";
+
+type ArchiveRecord = Pick<
+  PresidentialRecord,
+  "id" | "slug" | "session" | "president" | "verified" | "executives"
+>;
+
+export function Archive({
+  records,
+  presidential = false,
+  linkPresidentProfiles = presidential,
+  initialLimit = 6,
+}: {
+  records: ArchiveRecord[];
+  presidential?: boolean;
+  linkPresidentProfiles?: boolean;
+  initialLimit?: number;
+}) {
+  const searchId = useId();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(initialLimit);
   const tokens = query
     .toLowerCase()
-    .replaceAll("/", " ")
-    .split(/\s+/)
+    .split(/[\s/-]+/)
     .filter(Boolean);
-  const filtered = records.filter((record) =>
-    tokens.every((token) =>
-      (
-        record.session +
-        " " +
-        record.president +
-        " " +
-        JSON.stringify(record.executives)
-      )
-        .toLowerCase()
-        .replaceAll("/", " ")
-        .includes(token),
-    ),
-  );
+  const filtered = records.filter((record) => {
+    const searchText = [
+      record.session,
+      fullSession(record.session),
+      record.president,
+      ...(!presidential
+        ? (record.executives || []).map(
+            (person) => person.name + " " + person.position,
+          )
+        : []),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return tokens.every((token) => searchText.includes(token));
+  });
   return (
     <>
-      <div className="archive-search">
-        <label className="sr-only" htmlFor="archive-search">
+      <div
+        className="archive-search"
+        role="search"
+        aria-label={presidential ? "Presidents" : "Leadership archive"}
+      >
+        <label className="sr-only" htmlFor={searchId}>
           Search by name or session
         </label>
         <input
-          id="archive-search"
+          id={searchId}
           type="search"
           value={query}
           placeholder="Search by name or session"
           onChange={(event) => {
             setQuery(event.target.value);
-            setLimit(6);
+            setLimit(initialLimit);
           }}
         />
       </div>
       <p className="archive-note">
-        Our archive is growing; unverified records are marked as awaiting
-        details.
+        {presidential
+          ? "The directory includes sessions still awaiting a president’s name."
+          : "Our archive is growing; unverified records are marked as awaiting details."}
       </p>
-      <div className="archive-list">
-        {filtered.slice(0, limit).map((record) => (
-          <Link
-            className="archive-row"
-            key={record.id}
-            href={"/legacy/" + record.slug}
-          >
-            <div
-              className={
-                "archive-avatar" + (!record.verified ? " pending" : "")
-              }
-            >
-              {record.president
-                ? record.president
-                    .split(" ")
-                    .map((x: string) => x[0])
-                    .slice(0, 3)
-                    .join("")
-                : "—"}
-            </div>
-            <span className="tenure">{record.session}</span>
-            <span className="name">
-              {record.president || "Record to be added"}
-            </span>
-            <span className="role">President</span>
-          </Link>
-        ))}
-      </div>
+      {Boolean(filtered.length) && (
+        <div className="archive-list">
+          {filtered.slice(0, limit).map((record) => {
+            const name = record.president?.trim();
+            const rowClass =
+              "archive-row" + (presidential ? " presidential-archive-row" : "");
+            const cells = (
+              <>
+                <span
+                  className={
+                    "archive-avatar" + (!record.verified ? " pending" : "")
+                  }
+                  aria-hidden="true"
+                >
+                  {name
+                    ? name
+                        .split(/\s+/)
+                        .slice(0, 3)
+                        .map((part) => part[0])
+                        .join("")
+                    : "—"}
+                </span>
+                <span className="tenure">
+                  {presidential ? fullSession(record.session) : record.session}
+                </span>
+                <span className="name">{name || "Record to be added"}</span>
+                <span className="role">
+                  {presidential && !name ? "Awaiting details" : "President"}
+                </span>
+              </>
+            );
+            if (presidential && !name) {
+              return (
+                <div key={record.id} className={rowClass}>
+                  {cells}
+                </div>
+              );
+            }
+            return (
+              <Link
+                className={rowClass}
+                key={record.id}
+                href={
+                  linkPresidentProfiles && name
+                    ? presidentPath(record.slug)
+                    : `/legacy/${record.slug}`
+                }
+              >
+                {cells}
+              </Link>
+            );
+          })}
+        </div>
+      )}
       {!filtered.length && (
         <p className="empty-state">No records match your search.</p>
       )}
       <div className="archive-pagination">
         <span aria-live="polite">
           Showing {Math.min(limit, filtered.length)} of {filtered.length}{" "}
-          records
+          {presidential ? "sessions" : "records"}
         </span>
         {limit < filtered.length && (
-          <button className="btn-ghost" onClick={() => setLimit(limit + 6)}>
-            Show more records
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => setLimit(limit + initialLimit)}
+          >
+            Show more {presidential ? "sessions" : "records"}
           </button>
         )}
       </div>

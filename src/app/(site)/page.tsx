@@ -4,6 +4,8 @@ import { getCMS, mediaURL, getSession } from "@/lib/payload";
 import { isStaff, type Actor } from "@/lib/domain";
 import { Catalog } from "@/components/Catalog";
 import { Archive } from "@/components/Archive";
+import { PresidentialHighlights } from "@/components/PresidentialHighlights";
+import { presidentialArchiveSelect } from "@/lib/presidents";
 import { Gallery } from "@/components/Gallery";
 import { EventCard, ContentCard } from "@/components/Content";
 import { Input, Select, levels } from "@/components/Fields";
@@ -43,10 +45,10 @@ export default async function HomePage({
     }),
     payload.find({
       collection: "leadership",
-      select: { content: false },
+      select: presidentialArchiveSelect,
       sort: "-session",
       limit: 100,
-      depth: 0,
+      depth: 1,
       overrideAccess: false,
     }),
     payload.find({
@@ -215,7 +217,17 @@ export default async function HomePage({
               <section id="archive" className="tinted" key={section.id}>
                 <div className="wrap">
                   {heading}
-                  <Archive records={legacy.docs as any} />
+                  <div className="presidential-home-actions">
+                    <Link className="btn-primary" href="/presidents">
+                      Explore the presidents directory
+                    </Link>
+                  </div>
+                  <PresidentialHighlights
+                    records={legacy.docs}
+                    heading="President profiles"
+                    level={3}
+                  />
+                  <Archive records={legacy.docs} linkPresidentProfiles />
                 </div>
               </section>
             );

@@ -1,0 +1,242 @@
+.presidents-intro {
+  margin-bottom: 40px;
+}
+
+.presidents-intro .page-intro {
+  margin-bottom: 16px;
+}
+
+.president-label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.presidents-highlights > :is(h2, h3),
+.presidents-roll h2 {
+  color: inherit;
+  margin: 0 0 18px;
+  font-size: clamp(1.5rem, 3vw, 2.25rem);
+  letter-spacing: -0.04em;
+}
+
+.presidents-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.president-card {
+  display: grid;
+  min-height: 192px;
+  height: 100%;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--white);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.president-card:hover {
+  border-color: var(--ink-soft);
+}
+
+.president-card:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+}
+
+.president-card-portrait {
+  position: relative;
+  background: var(--green-tint);
+  min-height: 150px;
+}
+
+.president-card-portrait img,
+.president-profile-portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+}
+
+.president-card-portrait img {
+  position: absolute;
+  inset: 0;
+  object-position: center top;
+}
+
+.president-card-status {
+  display: inline-block;
+  border-left: 1px solid var(--hairline);
+  margin-left: 7px;
+  padding-left: 7px;
+}
+
+.president-card-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(14px, 2.5vw, 30px);
+  gap: 10px;
+}
+
+.president-card-name {
+  color: var(--ink);
+  font-size: clamp(1.15rem, 2.4vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.16;
+}
+
+.president-card-action {
+  color: var(--green);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.presidents-roll {
+  padding: 0;
+  margin-top: clamp(34px, 5vw, 72px);
+  scroll-margin-top: 100px;
+}
+
+.presidents-roll-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 20px;
+}
+
+.presidential-archive-row .role {
+  font-size: 0.875rem;
+}
+
+.presidential-archive-row:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -3px;
+}
+
+.presidential-archive-row:where(a):hover .name {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.presidential-home-actions {
+  display: flex;
+  align-items: center;
+  margin: 8px 0 28px;
+}
+
+#archive .presidents-highlights {
+  margin-bottom: 30px;
+}
+
+.president-profile-header .page-intro {
+  margin-bottom: 0;
+}
+
+.president-profile-header.has-portrait {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 34%);
+  align-items: center;
+  gap: clamp(24px, 7vw, 100px);
+}
+
+.president-profile-portrait {
+  width: min(100%, 360px);
+  aspect-ratio: 4 / 4.7;
+  align-self: end;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  background: var(--green-tint);
+}
+
+.president-status {
+  display: inline-block;
+  margin: 16px 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.president-profile-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 32%);
+  align-items: start;
+  gap: clamp(24px, 6vw, 86px);
+  margin-top: clamp(24px, 6vw, 66px);
+}
+
+.president-bio .prose {
+  max-width: 68ch;
+}
+
+.president-bio .prose h2,
+.president-record h2 {
+  color: var(--ink);
+  margin: 0 0 12px;
+  font-size: clamp(1.4rem, 2.3vw, 1.85rem);
+  letter-spacing: -0.035em;
+}
+
+.president-bio .prose h2:not(:first-child) {
+  margin-top: 32px;
+}
+
+.president-bio .prose p {
+  color: var(--ink-soft);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+}
+
+.president-vision {
+  padding: 12px 0 0;
+}
+
+.president-record {
+  padding: clamp(16px, 3vw, 32px);
+  background: var(--white);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+}
+
+.president-record ul {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding-left: 20px;
+}
+
+.president-record li {
+  line-height: 1.5;
+}
+
+.president-record li::marker {
+  color: var(--green);
+}
+
+@media (max-width: 700px) {
+  .president-profile-header.has-portrait,
+  .president-profile-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .president-profile-portrait {
+    width: min(100%, 320px);
+  }
+
+  .president-card {
+    min-height: 160px;
+  }
+}

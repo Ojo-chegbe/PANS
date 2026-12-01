@@ -2,6 +2,7 @@ import Link from "next/link";
 import { MediaImage } from "@/components/MediaImage";
 import { notFound } from "next/navigation";
 import { sections } from "@/lib/sections";
+import { presidentPath } from "@/lib/presidents";
 import { bySlug, getSession, list, mediaURL, getCMS } from "@/lib/payload";
 import { PageIntro, Body, SafeExternalLink } from "@/components/Content";
 import { AddToBasket } from "@/components/Cart";
@@ -489,6 +490,13 @@ export default async function Detail({
               loading="eager"
               alt={doc.image?.alt || ""}
             />
+          )}
+          {section === "legacy" && doc.president?.trim() && (
+            <div className="presidential-home-actions">
+              <Link className="btn-primary" href={presidentPath(slug)}>
+                Read the president’s profile
+              </Link>
+            </div>
           )}
           <Body data={doc.content} />
           {extra}

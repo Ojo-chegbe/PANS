@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./reference.css";
 import "./site.css";
+import "./presidents.css";
 import "./account-experience.css";
 import { settings, getSession } from "@/lib/payload";
 import { Header } from "@/components/Header";
@@ -36,7 +37,7 @@ export default async function Layout({
 }) {
   const [site, user] = await Promise.all([settings(), getSession()]);
   return (
-    <html lang="en">
+    <html lang="en" data-scroll-behavior="smooth">
       <body>
         <CartProvider key={user?.id ?? "guest"} userID={user?.id}>
           <a className="skip-link" href="#main">
