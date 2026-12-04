@@ -57,6 +57,18 @@ export class DomainError extends Error {
     this.name = "DomainError";
   }
 }
+export class PaymentStatusError extends DomainError {
+  public retryable: boolean;
+  constructor(public paymentStatus: string) {
+    super(
+      "Paystack has not confirmed this payment yet. If you were debited, check this order again before making another payment.",
+      409,
+    );
+    this.retryable = ["ongoing", "pending", "processing", "queued"].includes(
+      paymentStatus,
+    );
+  }
+}
 export function assert(
   condition: unknown,
   message: string,
@@ -112,6 +124,10 @@ export function calculateCart(
       Number.isSafeInteger(product.price) && product.price >= 0,
       "This product does not have a valid price.",
     );
+    assert(
+      ["physical", "digital", "course"].includes(product.type),
+      "This product cannot be purchased.",
+    );
     if (product.type === "physical")
       assert(
         product.stock >= line.quantity,
@@ -149,6 +165,17 @@ export function verifyPayment(
   },
 ) {
   assert(payment.status === "success", "Payment has not been confirmed.", 409);
+  verifyPaymentIdentity(order, payment);
+}
+export function verifyPaymentIdentity(
+  order: RecordData,
+  payment: {
+    reference?: string;
+    amount?: number;
+    currency?: string;
+    customer?: { email?: string };
+  },
+) {
   assert(
     payment.reference === order.reference,
     "The payment reference does not match.",
@@ -160,8 +187,9 @@ export function verifyPayment(
     409,
   );
   assert(
-    payment.customer?.email?.toLowerCase() ===
-      order.customerEmail?.toLowerCase(),
+    typeof payment.customer?.email === "string" &&
+      payment.customer.email.toLowerCase() ===
+        order.customerEmail?.toLowerCase(),
     "The payment customer does not match this order.",
     409,
   );

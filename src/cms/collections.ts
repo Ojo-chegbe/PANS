@@ -176,7 +176,12 @@ const operations = (
     delete: administrator,
     ...options.access,
   },
-  fields: [owner, ...fields],
+  fields: [
+    collectionSlug === "orders"
+      ? { ...owner, access: { create: () => false, update: () => false } }
+      : owner,
+    ...fields,
+  ],
   ...Object.fromEntries(
     Object.entries(options).filter(
       ([key]) => key !== "admin" && key !== "access",
@@ -816,8 +821,47 @@ export const Orders = operations(
         "fulfilment",
       ],
     },
-    access: { update: staff },
-    hooks: { afterChange: audit },
+    access: { update: staff, delete: nobody },
+    hooks: {
+      afterChange: audit,
+      beforeChange: [
+        ({ data, originalDoc, req }) => {
+          if (
+            req.context.system ||
+            !data.fulfilment ||
+            data.fulfilment === originalDoc?.fulfilment
+          )
+            return data;
+          if (originalDoc?.paymentStatus !== "paid")
+            throw new APIError(
+              "Confirm payment before updating fulfilment.",
+              409,
+            );
+          if (originalDoc.fulfilment === "collected")
+            throw new APIError(
+              "A collected order cannot be returned to uncollected stock.",
+              409,
+            );
+          const physical = originalDoc.items?.some(
+            (item: any) => item.type === "physical",
+          );
+          const allowed = physical
+            ? [
+                "pending",
+                "ready-for-collection",
+                "collected",
+                "needs-attention",
+              ]
+            : ["complete", "needs-attention"];
+          if (!allowed.includes(data.fulfilment))
+            throw new APIError(
+              "Choose a fulfilment status appropriate for these purchases.",
+              409,
+            );
+          return data;
+        },
+      ],
+    },
   },
 );
 export const Entitlements = operations(

@@ -436,6 +436,9 @@ export interface Lesson {
     description?: string | null;
     noIndex?: boolean | null;
   };
+  /**
+   * Choose an existing video, or upload one above. Save the lesson to keep your selection.
+   */
   videoFile?: (number | null) | File;
   updatedAt: string;
   createdAt: string;

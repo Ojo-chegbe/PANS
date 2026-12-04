@@ -17,6 +17,27 @@ test("modern payment signatures require an authentic, recent, unchanged raw body
   assert.equal(validPaystackSignature(body + " ", headers, now), false);
   assert.equal(validPaystackSignature(body, headers, now + 301000), false);
   assert.equal(validPaystackSignature(body, new Headers(), now), false);
+  assert.equal(validPaystackSignature(Buffer.from(body), headers, now), true);
+  assert.equal(
+    validPaystackSignature(
+      body,
+      new Headers({
+        "Paystack-Signature": `t=${t},t=${t},v1=whk_test:${signature}`,
+      }),
+      now,
+    ),
+    false,
+  );
+  assert.equal(
+    validPaystackSignature(
+      body,
+      new Headers({
+        "Paystack-Signature": `t=${t},v1=whk_old:${"a".repeat(128)},v1=whk_test:${signature}`,
+      }),
+      now,
+    ),
+    true,
+  );
   delete process.env.PAYSTACK_WEBHOOK_SECRET;
 });
 test("legacy signatures remain supported only when no modern signing secret is configured", () => {

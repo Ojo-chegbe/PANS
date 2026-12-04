@@ -27,7 +27,7 @@ export function OrderPaymentActions() {
   if (
     !id ||
     !user?.roles?.includes("admin") ||
-    status !== "paid" ||
+    !["paid", "refund-pending"].includes(String(status)) ||
     !Number(total)
   )
     return null;
@@ -36,10 +36,16 @@ export function OrderPaymentActions() {
       <ActionButton
         action="refund-order"
         data={{ id }}
-        confirm="Issue a full refund for this order? The payment provider will process the refund."
+        confirm={
+          status === "refund-pending"
+            ? "Reconcile this refund and retry its original reference only if Paystack has no matching refund?"
+            : "Issue a full refund for this order? The payment provider will process the refund."
+        }
         className="text-button"
       >
-        Issue full refund
+        {status === "refund-pending"
+          ? "Check or resume recorded refund"
+          : "Issue full refund"}
       </ActionButton>
     </div>
   );

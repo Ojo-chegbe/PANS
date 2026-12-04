@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/payload";
-import { ActionButton } from "@/components/ActionForm";
+import { PaymentConfirmation } from "@/components/PaymentConfirmation";
 import { PageIntro } from "@/components/Content";
 import Link from "next/link";
 export const metadata = {
@@ -13,7 +13,12 @@ export default async function PaymentReturn({
   searchParams: Promise<{ reference?: string; trxref?: string }>;
 }) {
   const query = await searchParams;
-  const reference = query.reference || query.trxref;
+  const candidate = query.reference || query.trxref;
+  const reference =
+    typeof candidate === "string" &&
+    /^PANS-[a-zA-Z0-9_-]{5,190}$/.test(candidate)
+      ? candidate
+      : undefined;
   if (!(await getSession()))
     redirect(
       "/sign-in?next=" +
@@ -30,13 +35,7 @@ export default async function PaymentReturn({
         />
         <div className="surface">
           {reference ? (
-            <ActionButton
-              action="verify-payment"
-              data={{ reference }}
-              className="btn-primary"
-            >
-              Check payment status
-            </ActionButton>
+            <PaymentConfirmation reference={reference} />
           ) : (
             <p className="form-note">No payment reference was provided.</p>
           )}

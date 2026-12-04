@@ -63,22 +63,25 @@ const equals = (a: string, b: string) =>
   /^[0-9a-f]{128}$/.test(b) &&
   timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 export function validPaystackSignature(
-  raw: string,
+  raw: string | Uint8Array,
   headers: Headers,
   now = Date.now(),
 ) {
   const modern = headers.get("paystack-signature");
   if (modern && process.env.PAYSTACK_WEBHOOK_SECRET) {
     const parts = modern.split(",").map((x) => x.trim());
-    const timestamp = parts.find((x) => x.startsWith("t="))?.slice(2);
+    const timestamps = parts.filter((x) => x.startsWith("t="));
+    const timestamp = timestamps[0]?.slice(2);
     if (
+      timestamps.length !== 1 ||
       !timestamp ||
       !/^\d+$/.test(timestamp) ||
       Math.abs(now / 1000 - Number(timestamp)) > 300
     )
       return false;
     const expected = createHmac("sha512", process.env.PAYSTACK_WEBHOOK_SECRET)
-      .update(timestamp + "." + raw)
+      .update(timestamp + ".")
+      .update(raw)
       .digest("hex");
     return parts
       .filter((x) => x.startsWith("v1="))

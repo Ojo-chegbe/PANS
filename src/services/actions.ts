@@ -20,6 +20,7 @@ const id = z
 export const idSchema = id;
 const levels = z.enum(["100L", "200L", "300L", "400L", "500L", "Alumni"]);
 export const checkoutSchema = z.object({
+  expectedTotal: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   items: z
     .array(z.object({ product: id, quantity: z.number().int().min(1).max(20) }))
     .min(1)

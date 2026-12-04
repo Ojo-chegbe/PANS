@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCMS } from "@/lib/payload";
 import { checkOrigin, rateLimit } from "@/lib/security";
-import { assert, DomainError, relationID, type Actor } from "@/lib/domain";
+import {
+  assert,
+  DomainError,
+  PaymentStatusError,
+  relationID,
+  type Actor,
+} from "@/lib/domain";
 import {
   checkout,
   confirmPayment,
@@ -11,6 +17,7 @@ import {
 } from "@/services/commerce";
 import * as actions from "@/services/actions";
 import { requestAccessEmail } from "@/services/account-access";
+import { readRequestBytes } from "@/lib/request-body";
 import {
   emailConfigurationError,
   emailDeliveryConfigured,
@@ -40,8 +47,15 @@ export async function POST(
       assert(actor, "Please sign in to continue.", 401);
     let body: any;
     try {
-      body = await request.json();
-    } catch {
+      body = JSON.parse(
+        (await readRequestBytes(request, 128000)).toString("utf8"),
+      );
+      assert(
+        body && typeof body === "object" && !Array.isArray(body),
+        "Please check your form and try again.",
+      );
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
       throw new DomainError("Please check your form and try again.");
     }
     await rateLimit(
@@ -263,8 +277,19 @@ export async function POST(
         overrideAccess: true,
         context: { skipAudit: true },
       });
-    return NextResponse.json(result || { message: "Saved." });
+    return NextResponse.json(result || { message: "Saved." }, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (error) {
+    if (error instanceof PaymentStatusError)
+      return NextResponse.json(
+        {
+          message: error.message,
+          paymentStatus: error.paymentStatus,
+          retryable: error.retryable,
+        },
+        { status: 409, headers: { "Cache-Control": "private, no-store" } },
+      );
     if (error instanceof z.ZodError)
       return NextResponse.json(
         { message: error.issues[0]?.message || "Please check your form." },

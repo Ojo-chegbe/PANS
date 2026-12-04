@@ -1,12 +1,16 @@
 import { existsSync } from "node:fs";
 import { shutdown } from "./shutdown";
-import { expireReservations } from "../src/services/order-maintenance";
+import {
+  expireReservations,
+  reconcilePendingRefunds,
+} from "../src/services/order-maintenance";
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 const { getPayload } = await import("payload");
 const config = (await import("../src/payload.config")).default;
 const payload = await getPayload({ config });
 console.log("PANS job worker started.");
 let stop = false;
+let lastPaymentCheck = 0;
 process.on("SIGINT", () => {
   stop = true;
 });
@@ -16,7 +20,11 @@ process.on("SIGTERM", () => {
 while (!stop) {
   try {
     await payload.jobs.run({ limit: 20, overrideAccess: true });
-    await expireReservations(payload);
+    if (Date.now() - lastPaymentCheck >= 60000) {
+      lastPaymentCheck = Date.now();
+      await expireReservations(payload);
+      await reconcilePendingRefunds(payload);
+    }
     await payload.delete({
       collection: "rate-limits",
       where: { expiresAt: { less_than: new Date().toISOString() } },

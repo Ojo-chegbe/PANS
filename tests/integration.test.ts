@@ -1,6 +1,11 @@
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import {
+  expireReservations,
+  reconcilePendingRefunds,
+} from "../src/services/order-maintenance";
 import { shutdown } from "../scripts/shutdown";
 import type { Payload } from "payload";
 import {
@@ -39,6 +44,17 @@ let rootClient: any,
   testDatabase = "",
   originalDatabaseURL = "";
 let originalResendKey: string | undefined, originalSMTPHost: string | undefined;
+const isolatedVariables = [
+  "S3_BUCKET",
+  "S3_ACCESS_KEY_ID",
+  "S3_SECRET_ACCESS_KEY",
+  "PAYSTACK_SECRET_KEY",
+  "PAYSTACK_WEBHOOK_SECRET",
+  "PAYSTACK_MODE",
+  "PAYSTACK_LIVE_ENABLED",
+  "NEXT_PUBLIC_SERVER_URL",
+];
+let originalIsolation: (string | undefined)[] = [];
 const system = { system: true, skipAudit: true };
 before(
   async () => {
@@ -58,6 +74,11 @@ before(
     originalSMTPHost = process.env.SMTP_HOST;
     delete process.env.RESEND_API_KEY;
     delete process.env.SMTP_HOST;
+    originalIsolation = isolatedVariables.map((name) => process.env[name]);
+    for (const name of isolatedVariables) delete process.env[name];
+    process.env.PAYSTACK_MODE = "test";
+    process.env.PAYSTACK_LIVE_ENABLED = "0";
+    process.env.NEXT_PUBLIC_SERVER_URL = "http://localhost:3000";
     const { Client } = await import("pg");
     rootClient = new Client({ connectionString: localDatabaseURL });
     await rootClient.connect();
@@ -170,7 +191,7 @@ before(
 after(async () => {
   if (payload) await shutdown(payload);
   if (rootClient && testDatabase) {
-    await rootClient.query("DROP DATABASE " + testDatabase + " WITH (FORCE)");
+    await rootClient.query("DROP DATABASE " + testDatabase);
     await rootClient.end();
   }
   process.env.DATABASE_URL = originalDatabaseURL;
@@ -178,6 +199,10 @@ after(async () => {
   else process.env.RESEND_API_KEY = originalResendKey;
   if (originalSMTPHost === undefined) delete process.env.SMTP_HOST;
   else process.env.SMTP_HOST = originalSMTPHost;
+  isolatedVariables.forEach((name, i) => {
+    if (originalIsolation[i] === undefined) delete process.env[name];
+    else process.env[name] = originalIsolation[i];
+  });
 });
 test("public users cannot read pending submissions or protected lessons", async () => {
   const drafts = await payload.find({
@@ -659,6 +684,7 @@ test("paid checkout, duplicate confirmation and verified full refunds preserve a
   process.env.PAYSTACK_SECRET_KEY = "sk_test_local_only";
   let reference = "";
   let amount = 250000;
+  let paymentPatch: Record<string, unknown> = {};
   let refunds = 0;
   globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
@@ -674,18 +700,45 @@ test("paid checkout, duplicate confirmation and verified full refunds preserve a
     )
       data = {
         id: 7331,
+        domain: "test",
         reference,
         amount,
         currency: "NGN",
         status: "success",
         customer: { email: student.email },
+        ...paymentPatch,
       };
     else if (url.pathname === "/refund" && options?.method === "POST") {
       refunds++;
-      data = { id: 912, status: "pending" };
+      const recorded = await payload.find({
+        collection: "orders",
+        where: { reference: { equals: reference } },
+        limit: 1,
+        overrideAccess: true,
+      });
+      assert.equal(
+        recorded.docs[0].paymentStatus,
+        "refund-pending",
+        "Refund intent must commit before the external request",
+      );
+      throw new Error(
+        "Simulated connection loss AFTER the provider accepted the refund",
+      );
+    } else if (url.pathname === "/refund") {
+      data = [
+        {
+          id: 912,
+          reference: "PANS-REFUND-" + reference,
+          domain: "test",
+          amount: 250000,
+          currency: "NGN",
+          status: "pending",
+        },
+      ];
     } else if (url.pathname === "/refund/912")
       data = {
         id: 912,
+        domain: "test",
         transaction: 7331,
         amount: 250000,
         currency: "NGN",
@@ -726,14 +779,93 @@ test("paid checkout, duplicate confirmation and verified full refunds preserve a
       overrideAccess: true,
       context: system,
     });
+    await assert.rejects(
+      checkout(payload, student, {
+        items: [{ product: product.id, quantity: 1 }],
+        expectedTotal: 1,
+      }),
+    );
     await checkout(payload, student, {
       items: [{ product: product.id, quantity: 1 }],
+    });
+    for (const patch of [
+      { domain: "live" },
+      { currency: "USD" },
+      { customer: { email: other.email } },
+      { status: "pending" },
+    ]) {
+      paymentPatch = patch;
+      await assert.rejects(confirmPayment(payload, reference, student));
+    }
+    paymentPatch = {};
+    await assert.rejects(
+      confirmPayment(payload, reference, other),
+      (error: any) => error.status === 404,
+    );
+    const basket = await payload.create({
+      collection: "carts",
+      data: {
+        key: String(student.id),
+        owner: student.id,
+        items: [{ product: product.id, quantity: 1 }],
+      },
+      overrideAccess: true,
+      context: system,
     });
     amount = 1;
     await assert.rejects(confirmPayment(payload, reference, student));
     amount = 250000;
     const order = await confirmPayment(payload, reference, student);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "carts",
+          id: basket.id,
+          overrideAccess: true,
+        })
+      ).items?.length,
+      0,
+    );
+    await payload.update({
+      collection: "carts",
+      id: basket.id,
+      data: { items: [{ product: product.id, quantity: 1 }] },
+      overrideAccess: true,
+      context: system,
+    });
     await confirmPayment(payload, reference, student);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "carts",
+          id: basket.id,
+          overrideAccess: true,
+        })
+      ).items?.length,
+      1,
+      "Rechecking a paid order must preserve newly added basket items",
+    );
+    await assert.rejects(
+      payload.delete({
+        collection: "orders",
+        id: order.id,
+        overrideAccess: false,
+        user: admin,
+      }),
+    );
+    const tampered = await payload.update({
+      collection: "orders",
+      id: order.id,
+      data: { owner: other.id, total: 1, paymentStatus: "refunded" },
+      overrideAccess: false,
+      user: admin,
+    });
+    assert.equal(tampered.total, 250000);
+    assert.equal(tampered.paymentStatus, "paid");
+    assert.equal(
+      typeof tampered.owner === "object" ? tampered.owner?.id : tampered.owner,
+      student.id,
+    );
     assert.equal(order.paymentStatus, "paid");
     assert.equal(
       (
@@ -816,6 +948,7 @@ test("reservation retries do not reserve stock twice and late payments cannot cr
       status: true,
       data: {
         id: 7441,
+        domain: "test",
         reference,
         status,
         amount: 100000,
@@ -842,9 +975,14 @@ test("reservation retries do not reserve stock twice and late payments cannot cr
       context: system,
     });
     const input = { items: [{ product: product.id, quantity: 1 }] };
-    await checkout(payload, other, input);
-    await checkout(payload, other, input);
+    const checkouts = await Promise.all([
+      checkout(payload, other, input),
+      checkout(payload, other, input),
+      checkout(payload, other, input),
+    ]);
+    assert.equal(new Set(checkouts.map((result) => result.redirect)).size, 1);
     assert.equal(initializations, 1);
+    await assert.rejects(checkout(payload, student, input));
     assert.equal(
       (
         await payload.findByID({
@@ -899,6 +1037,368 @@ test("reservation retries do not reserve stock twice and late payments cannot cr
       ).stock,
       0,
     );
+    // A late payment that CAN be fulfilled must retain the allocation marker,
+    // so a provider-confirmed refund returns that inventory exactly once.
+    await payload.update({
+      collection: "products",
+      id: product.id,
+      data: { stock: 2 },
+      overrideAccess: true,
+      context: system,
+    });
+    status = "pending";
+    await checkout(payload, other, input);
+    const second = await payload.find({
+      collection: "orders",
+      where: { reference: { equals: reference } },
+      limit: 1,
+      overrideAccess: true,
+    });
+    await cancelOrder(payload, other, second.docs[0].id, true);
+    status = "success";
+    const late = await confirmPayment(payload, reference, other);
+    assert.equal(late.stockReserved, true);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "products",
+          id: product.id,
+          overrideAccess: true,
+        })
+      ).stock,
+      1,
+    );
+    const paymentFetch = globalThis.fetch;
+    globalThis.fetch = async (input, options) => {
+      if (new URL(String(input)).pathname === "/refund/9333")
+        return Response.json({
+          status: true,
+          data: {
+            id: 9333,
+            domain: "test",
+            amount: 100000,
+            currency: "NGN",
+            status: "processed",
+            transaction: { id: 7441, domain: "test", reference },
+          },
+        });
+      return paymentFetch(input, options);
+    };
+    await reconcileRefund(payload, 9333);
+    await reconcileRefund(payload, 9333);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "products",
+          id: product.id,
+          overrideAccess: true,
+        })
+      ).stock,
+      2,
+    );
+    status = "pending";
+    await checkout(payload, other, input);
+    await reconcileRefund(payload, 9333);
+    assert.equal(
+      (await confirmPayment(payload, reference, other)).paymentStatus,
+      "refunded",
+      "An out-of-order charge event must not revive a provider-refunded order",
+    );
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "products",
+          id: product.id,
+          overrideAccess: true,
+        })
+      ).stock,
+      2,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+    else process.env.PAYSTACK_SECRET_KEY = originalKey;
+  }
+});
+
+test("checkout initialization failures retain one order and signed webhooks verify with the provider", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.PAYSTACK_SECRET_KEY;
+  const originalSigning = process.env.PAYSTACK_WEBHOOK_SECRET;
+  process.env.PAYSTACK_SECRET_KEY = "sk_test_isolated";
+  process.env.PAYSTACK_WEBHOOK_SECRET = "whsec_isolated";
+  let reference = "",
+    calls = 0,
+    amount = 100000,
+    url = "https://attacker.example/checkout";
+  const { POST: webhook } =
+    await import("../src/app/(site)/api/paystack/webhook/route");
+  globalThis.fetch = async (input, options) => {
+    calls++;
+    const endpoint = new URL(String(input));
+    assert.equal(endpoint.hostname, "api.paystack.co");
+    if (endpoint.pathname === "/transaction/initialize") {
+      const body = JSON.parse(String(options?.body));
+      if (reference) assert.equal(body.reference, reference);
+      reference = body.reference;
+      return Response.json({ status: true, data: { authorization_url: url } });
+    }
+    return Response.json({
+      status: true,
+      data: {
+        id: 8881,
+        domain: "test",
+        reference,
+        amount,
+        currency: "NGN",
+        status: "success",
+        customer: { email: other.email },
+      },
+    });
+  };
+  const request = (raw: string, signed = true) => {
+    const t = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac("sha512", "whsec_isolated")
+      .update(t + ".")
+      .update(raw)
+      .digest("hex");
+    return new Request("http://localhost:3000/api/paystack/webhook", {
+      method: "POST",
+      body: raw,
+      headers: signed
+        ? { "Paystack-Signature": `t=${t},v1=whk_test:${signature}` }
+        : undefined,
+    });
+  };
+  try {
+    const product = await payload.create({
+      collection: "products",
+      data: {
+        title: "Webhook stock fixture",
+        slug: "webhook-stock-fixture",
+        description: "Isolated payment initialization and webhook fixture.",
+        type: "physical",
+        price: 100000,
+        stock: 2,
+        salesOpen: true,
+        _status: "published",
+        reviewStatus: "approved",
+      },
+      overrideAccess: true,
+      context: system,
+    });
+    const input = { items: [{ product: product.id, quantity: 1 }] };
+    await assert.rejects(checkout(payload, other, input));
+    let orders = await payload.find({
+      collection: "orders",
+      where: { reference: { equals: reference } },
+      overrideAccess: true,
+    });
+    const id = orders.docs[0].id;
+    assert.equal(orders.docs[0].checkoutURL, null);
+    assert.equal(orders.docs[0].paymentStatus, "pending");
+    await assert.rejects(
+      payload.update({
+        collection: "orders",
+        id,
+        data: { fulfilment: "collected" },
+        overrideAccess: false,
+        user: admin,
+      }),
+    );
+    url = "https://checkout.paystack.com/isolated-webhook";
+    await checkout(payload, other, input);
+    orders = await payload.find({
+      collection: "orders",
+      where: { reference: { equals: reference } },
+      overrideAccess: true,
+    });
+    assert.equal(orders.totalDocs, 1);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "products",
+          id: product.id,
+          overrideAccess: true,
+        })
+      ).stock,
+      1,
+    );
+    const raw = JSON.stringify({
+      event: "charge.success",
+      data: { reference, amount: 1 },
+    });
+    const before = calls;
+    assert.equal((await webhook(request(raw, false))).status, 401);
+    assert.equal((await webhook(request(raw + " ", false))).status, 401);
+    assert.equal(calls, before);
+    assert.equal((await webhook(request("{"))).status, 400);
+    assert.equal((await webhook(request("x".repeat(200001)))).status, 413);
+    amount = 1;
+    assert.equal((await webhook(request(raw))).status, 500);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "orders",
+          id,
+          overrideAccess: true,
+        })
+      ).paymentStatus,
+      "pending",
+    );
+    amount = 100000;
+    assert.equal((await webhook(request(raw))).status, 200);
+    assert.equal((await webhook(request(raw))).status, 200);
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "orders",
+          id,
+          overrideAccess: true,
+        })
+      ).paymentStatus,
+      "paid",
+    );
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "products",
+          id: product.id,
+          overrideAccess: true,
+        })
+      ).stock,
+      1,
+    );
+    assert.equal(
+      (
+        await payload.count({
+          collection: "notifications",
+          where: {
+            and: [
+              { owner: { equals: other.id } },
+              { url: { equals: "/account/orders/" + id } },
+            ],
+          },
+          overrideAccess: true,
+        })
+      ).totalDocs,
+      1,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+    else process.env.PAYSTACK_SECRET_KEY = originalKey;
+    if (originalSigning === undefined)
+      delete process.env.PAYSTACK_WEBHOOK_SECRET;
+    else process.env.PAYSTACK_WEBHOOK_SECRET = originalSigning;
+  }
+});
+
+test("payment maintenance processes beyond the first batch and leaves other environments untouched", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.PAYSTACK_SECRET_KEY;
+  process.env.PAYSTACK_SECRET_KEY = "sk_test_isolated";
+  const fixtures: any[] = [];
+  let verified = 0,
+    reconciled = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "api.paystack.co");
+    if (url.pathname.startsWith("/transaction/verify/")) {
+      verified++;
+      return Response.json({
+        status: true,
+        data: {
+          id: 9900 + verified,
+          reference: url.pathname.split("/").pop(),
+          domain: "test",
+          currency: "NGN",
+          amount: 10000,
+          status: "abandoned",
+          customer: { email: other.email },
+        },
+      });
+    }
+    assert.equal(url.pathname, "/refund");
+    reconciled++;
+    return Response.json({
+      status: true,
+      data: [
+        {
+          id: 19000 + reconciled,
+          reference: url.searchParams.get("reference"),
+          domain: "test",
+          amount: 10000,
+          currency: "NGN",
+          status: "pending",
+        },
+      ],
+    });
+  };
+  try {
+    for (const status of ["pending", "refund-pending"] as const) {
+      for (let index = 0; index < 26; index++) {
+        fixtures.push(
+          await payload.create({
+            collection: "orders",
+            data: {
+              owner: other.id,
+              reference: `PANS-test-maintenance-${status}-${index}`,
+              customerEmail: other.email,
+              total: 10000,
+              currency: "NGN",
+              paymentStatus: status,
+              reservationExpiresAt: new Date(Date.now() - 60000).toISOString(),
+              stockReserved: false,
+            },
+            overrideAccess: true,
+            context: system,
+          }),
+        );
+      }
+    }
+    const live = await payload.create({
+      collection: "orders",
+      data: {
+        owner: other.id,
+        reference: "PANS-live-maintenance-untouched",
+        customerEmail: other.email,
+        total: 10000,
+        currency: "NGN",
+        paymentStatus: "pending",
+        reservationExpiresAt: new Date(Date.now() - 60000).toISOString(),
+        stockReserved: false,
+      },
+      overrideAccess: true,
+      context: system,
+    });
+    await expireReservations(payload);
+    await reconcilePendingRefunds(payload);
+    assert.equal(verified, 26);
+    assert.equal(reconciled, 26);
+    for (const fixture of fixtures.filter(
+      (order) => order.paymentStatus === "pending",
+    ))
+      assert.equal(
+        (
+          await payload.findByID({
+            collection: "orders",
+            id: fixture.id,
+            overrideAccess: true,
+          })
+        ).paymentStatus,
+        "cancelled",
+      );
+    assert.equal(
+      (
+        await payload.findByID({
+          collection: "orders",
+          id: live.id,
+          overrideAccess: true,
+        })
+      ).paymentStatus,
+      "pending",
+    );
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
@@ -946,3 +1446,268 @@ test("contributors can revise requested changes without gaining publication righ
     }),
   );
 });
+
+test(
+  "browser purchase flow confirms automatically and recovers safely from pending or failed checks",
+  { skip: process.env.PANS_PAYMENT_BROWSER !== "1", timeout: 240000 },
+  async () => {
+    assert.ok(
+      existsSync(".next/BUILD_ID"),
+      "Build the production app before running payment browser checks.",
+    );
+    const { spawn } = await import("node:child_process");
+    const { createServer } = await import("node:net");
+    const { mkdirSync, createWriteStream } = await import("node:fs");
+    const { chromium } = await import("@playwright/test");
+    const probe = createServer();
+    // Bind a fresh port. Browser interception below preserves the compiled
+    // canonical origin without contacting any preview already using that port.
+    await new Promise<void>((resolve, reject) => {
+      probe.once("error", reject);
+      probe.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((resolve, reject) =>
+      probe.close((error) => (error ? reject(error) : resolve())),
+    );
+    const origin = "http://localhost:3000";
+    const isolatedOrigin = "http://localhost:" + port;
+    mkdirSync(".data/qa", { recursive: true });
+    const log = createWriteStream(".data/payment-browser-server.log");
+    const server = spawn(
+      process.execPath,
+      [
+        "node_modules/next/dist/bin/next",
+        "start",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          PANS_LOCAL_PREVIEW: "1",
+          NEXT_PUBLIC_SERVER_URL: origin,
+          PAYSTACK_MODE: "test",
+          PAYSTACK_LIVE_ENABLED: "0",
+          PAYSTACK_SECRET_KEY: "sk_test_browser_fixture",
+          PAYSTACK_WEBHOOK_SECRET: "",
+          S3_BUCKET: "",
+          S3_ACCESS_KEY_ID: "",
+          S3_SECRET_ACCESS_KEY: "",
+          RESEND_API_KEY: "",
+          SMTP_HOST: "",
+          SMTP_USER: "",
+          SMTP_PASSWORD: "",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    server.stdout?.pipe(log);
+    server.stderr?.pipe(log);
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    try {
+      const deadline = Date.now() + 90000;
+      while (true) {
+        assert.equal(
+          server.exitCode,
+          null,
+          "Isolated browser server exited; inspect .data/payment-browser-server.log",
+        );
+        try {
+          if ((await fetch(isolatedOrigin + "/sign-in")).ok) break;
+        } catch {}
+        assert.ok(
+          Date.now() < deadline,
+          "Isolated browser server did not become ready.",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      const product = await payload.create({
+        collection: "products",
+        data: {
+          title: "Browser purchase fixture",
+          slug: "browser-purchase-fixture",
+          description: "An isolated product for payment browser checks.",
+          type: "physical",
+          price: 150000,
+          stock: 3,
+          salesOpen: true,
+          _status: "published",
+          reviewStatus: "approved",
+        },
+        overrideAccess: true,
+        context: system,
+      });
+      const order = await payload.create({
+        collection: "orders",
+        data: {
+          owner: other.id,
+          reference: "PANS-test-browser-fixture",
+          customerEmail: other.email,
+          total: 150000,
+          currency: "NGN",
+          paymentStatus: "paid",
+          fulfilment: "pending",
+          items: [
+            {
+              product: product.id,
+              title: product.title,
+              unitPrice: 150000,
+              quantity: 1,
+              type: "physical",
+            },
+          ],
+        },
+        overrideAccess: true,
+        context: system,
+      });
+      browser = await chromium.launch({ channel: "msedge", headless: true });
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 1000 },
+        serviceWorkers: "block",
+      });
+      await context.route(origin + "/**", async (route) => {
+        const target = new URL(route.request().url());
+        target.port = String(port);
+        const response = await route.fetch({
+          url: target.href,
+          maxRedirects: 0,
+        });
+        await route.fulfill({ response });
+      });
+      const login = await context.request.post(
+        isolatedOrigin + "/api/users/login",
+        {
+          headers: { Origin: origin },
+          data: {
+            email: other.email,
+            password: "A-test-password-that-is-long",
+          },
+        },
+      );
+      assert.ok(login.ok());
+      const page = await context.newPage();
+      const { expect } = await import("@playwright/test");
+      let submittedTotal: number | undefined;
+      await page.route("**/api/hub/checkout", async (route) => {
+        submittedTotal = route.request().postDataJSON().expectedTotal;
+        await route.fulfill({
+          status: 409,
+          json: {
+            message:
+              "A product price has changed. Refresh your basket and review the total before paying.",
+          },
+        });
+      });
+      await page.goto(origin + "/store/" + product.slug);
+      await page.getByRole("button", { name: "Buy now", exact: true }).click();
+      await expect(page).toHaveURL(/\/checkout$/);
+      await expect(
+        page.getByText("Test checkout:", { exact: false }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Continue to secure payment" })
+        .click();
+      await expect(page.getByRole("alert")).toContainText("price has changed");
+      assert.equal(submittedTotal, 150000);
+      const cart = await payload.find({
+        collection: "carts",
+        where: { owner: { equals: other.id } },
+        limit: 1,
+        overrideAccess: true,
+      });
+      assert.equal(
+        cart.docs[0].items?.[0]?.quantity,
+        1,
+        "The basket must persist before starting payment",
+      );
+      let checks = 0;
+      await page.route("**/api/hub/verify-payment", async (route) => {
+        checks++;
+        await route.fulfill(
+          checks === 1
+            ? {
+                status: 409,
+                json: { message: "Payment is processing.", retryable: true },
+              }
+            : {
+                status: 200,
+                json: { redirect: "/account/orders/" + order.id },
+              },
+        );
+      });
+      await page.goto(origin + "/payment/return?reference=" + order.reference);
+      await expect(
+        page.getByRole("heading", { name: "Your order is confirmed." }),
+      ).toBeVisible({ timeout: 30000 });
+      assert.equal(checks, 2);
+      await page.reload();
+      await page.getByRole("button", { name: /^Basket/ }).click();
+      await expect(
+        page.getByRole("dialog", { name: "Your basket" }),
+      ).toContainText(product.title);
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await page.unroute("**/api/hub/verify-payment");
+      checks = 0;
+      await page.route("**/api/hub/verify-payment", async (route) => {
+        checks++;
+        await route.fulfill({
+          status: 409,
+          json: {
+            message:
+              "Paystack has not confirmed this payment. If you were debited, check your order before paying again.",
+            retryable: false,
+          },
+        });
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(origin + "/payment/return?reference=" + order.reference);
+      await expect(
+        page.getByRole("button", { name: "Check payment again" }),
+      ).toBeEnabled();
+      assert.equal(checks, 1);
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      );
+      await page.screenshot({
+        path: ".data/qa/payment-return-mobile.png",
+        fullPage: true,
+      });
+      await page.getByRole("button", { name: "Check payment again" }).click();
+      await expect.poll(() => checks).toBe(2);
+      await page.unroute("**/api/hub/verify-payment");
+      await page.route("**/api/hub/verify-payment", (route) =>
+        route.abort("failed"),
+      );
+      await page.reload();
+      await expect(
+        page.getByText("We could not reach the payment service.", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Check payment again" }),
+      ).toBeEnabled();
+      await page.goto(origin + "/payment/return?reference=invalid");
+      await expect(
+        page.getByText("No payment reference was provided."),
+      ).toBeVisible();
+      await context.close();
+    } finally {
+      await browser?.close();
+      if (server.exitCode === null) {
+        const exited = new Promise<void>((resolve) =>
+          server.once("exit", () => resolve()),
+        );
+        server.kill();
+        await exited;
+      }
+      log.end();
+    }
+  },
+);

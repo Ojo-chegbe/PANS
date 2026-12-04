@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { money, type ID } from "@/lib/domain";
 export type CartLine = {
   product: ID;
@@ -24,6 +24,7 @@ const Context = createContext<{
   change: (id: ID, delta: number) => void;
   open: () => void;
   clear: () => void;
+  save: () => Promise<void>;
 } | null>(null);
 export const useCart = () => {
   const context = useContext(Context);
@@ -43,8 +44,10 @@ export function CartProvider({
     [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const dirty = useRef(false);
+  const revision = useRef(0);
   const writes = useRef(Promise.resolve());
   const router = useRouter();
+  const pathname = usePathname();
   const guestKey = "pans-basket-guest-v3";
   useEffect(() => {
     let cancelled = false;
@@ -139,14 +142,16 @@ export function CartProvider({
   }, [items, ready, userID]);
   useEffect(() => {
     if (!userID || !ready || !remoteReady || !dirty.current) return;
+    const writingRevision = revision.current;
     let cancelled = false;
     const timer = setTimeout(() => {
       writes.current = writes.current
         .catch(() => {})
         .then(() => {
-          if (cancelled) return;
+          if (cancelled || !dirty.current) return;
           return fetch("/api/basket", {
             method: "POST",
+            signal: AbortSignal.timeout(15000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               owner: userID,
@@ -162,8 +167,9 @@ export function CartProvider({
                 setItems([]);
                 setReady(false);
                 router.refresh();
-              } else if (response.ok) dirty.current = false;
-              else
+              } else if (response.ok) {
+                if (revision.current === writingRevision) dirty.current = false;
+              } else
                 setNotice("Your basket could not be saved. Please try again.");
             })
             .catch(() => {
@@ -183,6 +189,8 @@ export function CartProvider({
     const checkSession = async () => {
       if (document.visibilityState !== "visible" || checking) return;
       checking = true;
+      const cleanAtStart = !dirty.current;
+      const checkingRevision = revision.current;
       try {
         const response = await fetch("/api/basket", { cache: "no-store" });
         const result = await response.json();
@@ -191,7 +199,13 @@ export function CartProvider({
           setItems([]);
           setReady(false);
           router.refresh();
-        } else if (userID && !dirty.current && ready)
+        } else if (
+          userID &&
+          cleanAtStart &&
+          !dirty.current &&
+          revision.current === checkingRevision &&
+          ready
+        )
           setItems(result.items || []);
       } catch {
       } finally {
@@ -200,12 +214,13 @@ export function CartProvider({
     };
     window.addEventListener("focus", checkSession);
     document.addEventListener("visibilitychange", checkSession);
+    void checkSession();
     return () => {
       active = false;
       window.removeEventListener("focus", checkSession);
       document.removeEventListener("visibilitychange", checkSession);
     };
-  }, [userID, ready, router]);
+  }, [userID, ready, router, pathname]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 3000);
@@ -214,6 +229,7 @@ export function CartProvider({
   function add(line: Omit<CartLine, "quantity">) {
     if (!ready) return;
     dirty.current = true;
+    revision.current++;
     setItems((current) => {
       const found = current.find(
         (x) => String(x.product) === String(line.product),
@@ -237,6 +253,7 @@ export function CartProvider({
   function change(id: ID, delta: number) {
     if (!ready) return;
     dirty.current = true;
+    revision.current++;
     setItems((current) =>
       current.flatMap((x) => {
         if (String(x.product) !== String(id)) return [x];
@@ -262,7 +279,37 @@ export function CartProvider({
         open: () => dialog.current?.showModal(),
         clear: () => {
           dirty.current = true;
+          revision.current++;
           setItems([]);
+        },
+        save: async () => {
+          if (!userID || !ready || !remoteReady)
+            throw new Error("Your basket is still loading. Please try again.");
+          // Finish any queued write before leaving for the payment provider.
+          const savingRevision = revision.current;
+          const operation = writes.current
+            .catch(() => {})
+            .then(async () => {
+              const response = await fetch("/api/basket", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  owner: userID,
+                  items: items.map(({ product, quantity }) => ({
+                    product,
+                    quantity,
+                  })),
+                }),
+                signal: AbortSignal.timeout(15000),
+              });
+              if (!response.ok)
+                throw new Error(
+                  "Your basket could not be saved. Refresh the page before paying.",
+                );
+              if (revision.current === savingRevision) dirty.current = false;
+            });
+          writes.current = operation;
+          await operation;
         },
       }}
     >
@@ -428,11 +475,13 @@ export function BasketItems() {
 export function Checkout({
   signedIn,
   paymentsReady,
+  testMode,
 }: {
   signedIn: boolean;
   paymentsReady: boolean;
+  testMode: boolean;
 }) {
-  const { items } = useCart();
+  const { items, ready, save } = useCart();
   const paymentUnavailable =
     !paymentsReady && items.some((item) => item.price > 0);
   const [busy, setBusy] = useState(false),
@@ -440,6 +489,12 @@ export function Checkout({
   return (
     <div className="surface">
       <BasketItems />
+      {paymentsReady && testMode && (
+        <p className="form-feedback" role="status">
+          Test checkout: use Paystack test payment details only. This does not
+          collect real money.
+        </p>
+      )}
       {paymentUnavailable && (
         <p className="form-feedback" role="status">
           Online payment is not available yet. Your basket is saved; you can
@@ -456,19 +511,26 @@ export function Checkout({
           <>
             <p className="form-note">
               Your order total and availability are checked before payment.
-              Physical items are collected on campus.
+              Physical items are collected on campus. Card and bank details are
+              entered securely on Paystack.
             </p>
             <button
               className="btn-primary full-width"
-              disabled={busy || paymentUnavailable}
+              disabled={!ready || busy || paymentUnavailable}
               onClick={async () => {
                 setBusy(true);
                 setMessage("");
                 try {
+                  await save();
                   const response = await fetch("/api/hub/checkout", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
+                    signal: AbortSignal.timeout(25000),
                     body: JSON.stringify({
+                      expectedTotal: items.reduce(
+                        (sum, line) => sum + line.price * line.quantity,
+                        0,
+                      ),
                       items: items.map(({ product, quantity }) => ({
                         product,
                         quantity,
@@ -483,9 +545,12 @@ export function Checkout({
                   window.location.assign(data.redirect);
                 } catch (error) {
                   setMessage(
-                    error instanceof Error
-                      ? error.message
-                      : "Please try again.",
+                    error instanceof Error &&
+                      ["AbortError", "TimeoutError"].includes(error.name)
+                      ? "Checkout is taking longer than expected. Check your existing orders before trying again."
+                      : error instanceof Error
+                        ? error.message
+                        : "Check your orders before trying again; payment may still be processing.",
                   );
                   setBusy(false);
                 }
@@ -495,7 +560,9 @@ export function Checkout({
                 ? "Preparing your order…"
                 : paymentUnavailable
                   ? "Payments opening soon"
-                  : "Place order"}
+                  : items.some((item) => item.price > 0)
+                    ? "Continue to secure payment"
+                    : "Complete free order"}
             </button>
           </>
         ) : (
@@ -515,13 +582,11 @@ export function Checkout({
       <Link className="quiet-link" href="/store">
         Continue exploring
       </Link>
+      {signedIn && (
+        <Link className="quiet-link" href="/account/orders">
+          Check existing orders
+        </Link>
+      )}
     </div>
   );
-}
-export function ClearBasket() {
-  const { clear } = useCart();
-  useEffect(() => {
-    clear();
-  }, []);
-  return null;
 }

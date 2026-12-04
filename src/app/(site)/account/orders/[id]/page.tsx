@@ -3,7 +3,11 @@ import { notFound } from "next/navigation";
 import { getCMS, requireSession } from "@/lib/payload";
 import { PageIntro } from "@/components/Content";
 import { ActionButton } from "@/components/ActionForm";
-import { ClearBasket } from "@/components/Cart";
+import {
+  paystackCheckoutURL,
+  paymentConfigurationError,
+  assertOrderPaymentMode,
+} from "@/lib/payment-config";
 import { money, owns } from "@/lib/domain";
 export const metadata = { title: "Your order" };
 export default async function Order({
@@ -26,6 +30,17 @@ export default async function Order({
     notFound();
   }
   if (!owns(user, order.owner)) notFound();
+  let canContinuePayment = false;
+  try {
+    assertOrderPaymentMode(order);
+    if (order.checkoutURL) paystackCheckoutURL(order.checkoutURL);
+    canContinuePayment = Boolean(
+      order.checkoutURL &&
+      !paymentConfigurationError() &&
+      order.reservationExpiresAt &&
+      new Date(order.reservationExpiresAt).getTime() > Date.now(),
+    );
+  } catch {}
   return (
     <>
       <Link className="back-link" href="/account/orders">
@@ -39,12 +54,23 @@ export default async function Order({
             : "Your order."
         }
       />
-      {order.paymentStatus === "paid" && <ClearBasket />}
       <div className="surface">
         <span className="status">
           {order.paymentStatus.replaceAll("-", " ")}
         </span>
         <p className="form-note">Reference: {order.reference}</p>
+        {order.reference.startsWith("PANS-test-") && (
+          <p className="form-note">
+            This is a test order. No real payment was collected.
+          </p>
+        )}
+        {order.paymentStatus === "refund-pending" && (
+          <p className="form-feedback">
+            Your refund has been requested. This status does not yet confirm
+            that the money has reached your account. Contact PANS with your
+            order reference if you need an update.
+          </p>
+        )}
         {order.items?.map((item: any) => (
           <div className="basket-row" key={item.id}>
             <div>
@@ -89,13 +115,19 @@ export default async function Order({
         {order.paymentStatus === "paid" &&
           order.items?.some((x: any) => x.type === "physical") && (
             <p className="form-feedback">
-              Collection status: {order.fulfilment.replaceAll("-", " ")}. The
-              PANS team will send an update when your order is ready.
+              {order.fulfilment === "needs-attention" ? (
+                "Your payment was received, but item availability needs review. PANS will contact you about collection or a refund."
+              ) : (
+                <>
+                  Collection status: {order.fulfilment.replaceAll("-", " ")}.
+                  The PANS team will send an update when your order is ready.
+                </>
+              )}
             </p>
           )}
         {order.paymentStatus === "pending" && (
           <div className="record-actions">
-            {order.checkoutURL && (
+            {canContinuePayment && (
               <a className="btn-primary" href={order.checkoutURL}>
                 Continue payment
               </a>

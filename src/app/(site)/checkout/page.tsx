@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/payload";
 import { PageIntro } from "@/components/Content";
 import { Checkout } from "@/components/Cart";
+import { paymentConfigurationError, paymentMode } from "@/lib/payment-config";
 export const metadata = {
   title: "Checkout",
   robots: { index: false, follow: false },
@@ -23,7 +24,8 @@ export default async function CheckoutPage() {
       </div>
       <Checkout
         signedIn={Boolean(user)}
-        paymentsReady={Boolean(process.env.PAYSTACK_SECRET_KEY)}
+        paymentsReady={!paymentConfigurationError()}
+        testMode={paymentMode() === "test"}
       />
     </div>
   );

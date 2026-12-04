@@ -93,7 +93,7 @@ Backups are stored in `.data/backups`. Preserve environment secrets separately a
 
 ## Payments and protected files
 
-Set `PAYSTACK_SECRET_KEY` for checkout and payment verification. Set `PAYSTACK_WEBHOOK_SECRET` when the Paystack account uses the modern webhook signing header. The endpoint is `/api/paystack/webhook`. Provider callbacks never directly mark an order paid; the backend verifies the reference, amount, currency, and customer before fulfilment.
+Follow [payment setup and launch checks](docs/PAYMENTS.md). Start with `PAYSTACK_MODE=test` and the hidden-input helper `scripts/configure-paystack.ps1`. Live payments additionally require explicit activation. The webhook endpoint is `/api/paystack/webhook`; callbacks never directly mark an order paid. The backend verifies the environment, reference, amount, currency, customer, and provider transaction before fulfilment.
 
 Private files live outside `public`. Authorization applies to the file-serving endpoint as well as the download button. Configure private object storage for production; do not make the protected bucket publicly readable.
 
