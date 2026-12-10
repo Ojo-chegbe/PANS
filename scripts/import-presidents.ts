@@ -57,7 +57,7 @@ const submissions: {
     ],
   },
   {
-    name: "Obute A. Obute",
+    name: "Pharm. Obute A. Obute",
     session: "2019/20",
     portrait: "obute-a-obute.webp",
     verified: false,
@@ -67,7 +67,7 @@ const submissions: {
       [
         "Biography",
         [
-          "Obute A. Obute served as president of PANS UNIJOS in the 2019/2020 academic session. His administration represented the chapter at the national level, improved faculty facilities, and organised student events.",
+          "Pharm. Obute A. Obute served as president of PANS UNIJOS in the 2019/2020 academic session. His administration represented the chapter at the national level, improved faculty facilities, and organised student events.",
         ],
       ],
       ["Contact", ["Phone: 08096849374", "Facebook: Obute A. Obute"]],
