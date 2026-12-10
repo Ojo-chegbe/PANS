@@ -57,6 +57,34 @@ const submissions: {
     ],
   },
   {
+    name: "Obute A. Obute",
+    session: "2019/20",
+    portrait: "obute-a-obute.webp",
+    verified: false,
+    description:
+      "The first unopposed president of PANS UNIJOS, Obute led the 2019/2020 administration and hosted its first Outstanding Leadership Course.",
+    bio: [
+      [
+        "Biography",
+        [
+          "Obute A. Obute served as president of PANS UNIJOS in the 2019/2020 academic session. His administration represented the chapter at the national level, improved faculty facilities, and organised student events.",
+        ],
+      ],
+      ["Contact", ["Phone: 08096849374", "Facebook: Obute A. Obute"]],
+    ],
+    achievements: [
+      "Became the first president to use the official University of Jos Coaster bus, which seats more than 30 students, for the PANS National Conference in Sokoto in 2019.",
+      "Became the first unopposed president of PANS UNIJOS.",
+      "Organised the first Outstanding Leadership Course (OLC), a national programme that hosted students from three universities, including Ahmadu Bello University (ABU) and Bayero University Kano (BUK).",
+      "Secured three positions on the PANS National Executive Council: NLO, Mr & Mrs PANS, and Welfare Secretary (North Central).",
+      "Refurbished the faculty toilets by replacing seated toilets with squat toilets.",
+      "Refurbished the park outside the faculty.",
+      "Organised the first PANS Week, which featured cultural troupes from three states, a cooking competition, and the first movie night at the University of Jos.",
+      "Organised a PANS dinner attended by the Plateau State Commissioner for Health and the Permanent Secretary of the Plateau State Ministry of Health.",
+      "Presented more than 50 awards to PANS members and staff at the end-of-tenure awards night.",
+    ],
+  },
+  {
     name: "Dakup Damian Dyemashik",
     session: "2018/19",
     portrait: "dakup-damian-dyemashik.webp",
@@ -111,6 +139,19 @@ function normaliseName(name: string) {
 }
 
 const apply = process.argv.includes("--apply");
+const session = process.argv
+  .slice(2)
+  .find((argument) => !argument.startsWith("--"));
+const selectedSubmissions = session
+  ? submissions.filter(
+      (submission) =>
+        session === submission.session ||
+        session === fullSession(submission.session),
+    )
+  : submissions;
+if (!selectedSubmissions.length) {
+  throw new Error(`No president submission found for ${session}`);
+}
 const { default: configPromise } = await import("../src/payload.config");
 const config = await configPromise;
 if (
@@ -137,7 +178,7 @@ const context = { system: true };
 
 try {
   const plan = [];
-  for (const submission of submissions) {
+  for (const submission of selectedSubmissions) {
     const result = await payload.find({
       collection: "leadership",
       where: {
