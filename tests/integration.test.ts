@@ -1711,3 +1711,131 @@ test(
     }
   },
 );
+
+test(
+  "learning accounts retain verified attempts and isolate preview data",
+  { timeout: 120000 },
+  async () => {
+    const { saveLearning, readState } =
+      await import("../src/services/learning");
+    const { learningReport, history } =
+      await import("../src/services/learning-report");
+    const { checks } = await import("../src/lib/web-design-checks");
+    const opts = { overrideAccess: true, context: system, depth: 0 };
+    const design = await payload.create({
+      ...opts,
+      collection: "courses",
+      data: {
+        title: "Design",
+        slug: "web-design",
+        description: "Temporary course",
+        isFree: true,
+        reviewStatus: "approved",
+        _status: "published",
+      },
+    });
+    const entry = await payload.create({
+      ...opts,
+      collection: "lessons",
+      data: {
+        title: "Week one",
+        description: "Temporary",
+        slug: "test-design",
+        course: design.id,
+        module: "Week 1 · Understand websites",
+        position: 3,
+        reviewStatus: "approved",
+        _status: "published",
+      },
+    });
+    const base = { viewer: student.id, preview: false, lesson: entry.id };
+    const answers = checks[0].map((q) => q[4]);
+    const quiz = { type: "quiz", token: crypto.randomUUID(), answers };
+    const post = (change: unknown) =>
+      saveLearning(payload, student, { ...base, change });
+    await assert.rejects(post(quiz));
+    await payload.create({
+      ...opts,
+      collection: "entitlements",
+      data: {
+        course: design.id,
+        owner: student.id,
+        key: "enrol:" + student.id,
+        active: true,
+      },
+    });
+    await payload.create({
+      ...opts,
+      collection: "entitlements",
+      data: {
+        course: design.id,
+        owner: other.id,
+        key: "other:" + other.id,
+        active: true,
+      },
+    });
+    await assert.rejects(post({ ...quiz, score: 10 }));
+    await assert.rejects(post({ ...quiz, answers: answers.slice(1) }));
+    await assert.rejects(
+      saveLearning(payload, student, {
+        ...base,
+        viewer: other.id,
+        change: quiz,
+      }),
+    );
+    await assert.rejects(
+      saveLearning(payload, student, { ...base, preview: true, change: quiz }),
+    );
+    await assert.rejects(learningReport(payload, student, false));
+    await assert.rejects(history(payload, student, other.id, false, 1));
+    await Promise.all([post(quiz), post(quiz)]);
+    await post({
+      ...quiz,
+      token: crypto.randomUUID(),
+      answers: answers.map((a) => (a + 1) % 3),
+    });
+    await post({ type: "task", index: 0, value: true });
+    await post({ type: "video", seconds: 81 });
+    await completeLesson(payload, student, { lesson: entry.id });
+    const snap = await readState(payload, design.id, student.id, false);
+    assert.equal(snap.scores[1], 10);
+    assert.equal(snap.latest[1], 0);
+    assert.equal(snap.counts[1], 2);
+    assert.equal(snap.tasks["1-0"], true);
+    assert.equal(snap.positions[entry.id], 81);
+    const attempts = await history(payload, admin, student.id, false, 1);
+    assert.equal(attempts.docs.length, 2);
+    const report = await learningReport(payload, admin, false);
+    assert.equal(report.length, 2);
+    assert.equal(report.find((r) => r.id === student.id)?.completed, 1);
+    assert.deepEqual(report.find((r) => r.id === other.id)?.best, {});
+    assert.equal(
+      (
+        await payload.find({
+          collection: "assessment-attempts",
+          overrideAccess: false,
+          user: other,
+        })
+      ).totalDocs,
+      0,
+    );
+    assert.equal(
+      (
+        await payload.find({
+          collection: "learning-state",
+          overrideAccess: false,
+          user: other,
+        })
+      ).totalDocs,
+      0,
+    );
+    await saveLearning(payload, admin, {
+      ...base,
+      viewer: admin.id,
+      preview: true,
+      change: quiz,
+    });
+    assert.equal((await learningReport(payload, admin, true)).length, 1);
+    assert.equal((await learningReport(payload, admin, false)).length, 2);
+  },
+);

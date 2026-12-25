@@ -34,7 +34,7 @@ type Ticket = {
   expiresAt: number;
 };
 let storage: S3Client | undefined;
-function r2() {
+export function r2() {
   if (
     !process.env.S3_BUCKET ||
     !process.env.S3_ENDPOINT ||
@@ -371,4 +371,33 @@ export async function abortVideoUpload(payload: Payload, ticket: Ticket) {
     if (await assembled(ticket))
       await r2().send(new DeleteObjectCommand(location(ticket)));
   });
+}
+
+// Only called with the populated file from a permission-checked lesson read.
+// Keep the same lifetime and key layout as the Payload signed download handler.
+export async function initialPlaybackURL(
+  file: import("../payload-types").File,
+) {
+  if (
+    !process.env.S3_BUCKET ||
+    file?.mimeType !== "video/mp4" ||
+    file.prefix !== "files" ||
+    !file._objectKey ||
+    !/^[a-f0-9-]{32,36}$/i.test(file._objectKey) ||
+    !file.filename ||
+    !/^[a-z0-9_. -]+\.mp4$/i.test(file.filename)
+  )
+    return undefined;
+  try {
+    return await getSignedUrl(
+      r2(),
+      new GetObjectCommand({
+        Bucket: process.env.S3_BUCKET,
+        Key: "files/" + file._objectKey + "/" + file.filename,
+      }),
+      { expiresIn: 7200 },
+    );
+  } catch {
+    return undefined;
+  }
 }

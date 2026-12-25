@@ -30,6 +30,8 @@ export default async function Account() {
       where: own,
       sort: "-createdAt",
       limit: 5,
+      pagination: false,
+      depth: 0,
       overrideAccess: false,
       user,
     }),

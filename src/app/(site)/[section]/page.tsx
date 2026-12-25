@@ -2,7 +2,7 @@ import Link from "next/link";
 import { MediaImage } from "@/components/MediaImage";
 import { notFound } from "next/navigation";
 import { sections } from "@/lib/sections";
-import { list, bySlug, getCMS, pageIntro } from "@/lib/payload";
+import { publicListing, list, bySlug, getCMS, pageIntro } from "@/lib/payload";
 import { PageIntro, ContentCard, EventCard, Body } from "@/components/Content";
 import { ProductCard } from "@/components/Catalog";
 import { Archive } from "@/components/Archive";
@@ -97,19 +97,30 @@ export default async function Listing({
     where.and.push({ resourceType: { equals: query.type } });
   if (section === "store" && query.type)
     where.and.push({ type: { equals: query.type } });
-  const result = await list(config.collection, {
-    // Cards do not render full rich-text articles or course descriptions.
-    select: { content: false },
-    where: where.and.length ? where : {},
-    sort:
-      section === "legacy"
-        ? "-session"
-        : section === "store"
-          ? "displayOrder"
-          : "-createdAt",
-    limit: section === "legacy" ? 100 : 24,
-    page,
-  });
+  const result =
+    page === 1 && !where.and.length
+      ? await publicListing(
+          config.collection,
+          section === "legacy"
+            ? "-session"
+            : section === "store"
+              ? "displayOrder"
+              : "-createdAt",
+          section === "legacy" ? 100 : 24,
+        )
+      : await list(config.collection, {
+          // Cards do not render full rich-text articles or course descriptions.
+          select: { content: false },
+          where: where.and.length ? where : {},
+          sort:
+            section === "legacy"
+              ? "-session"
+              : section === "store"
+                ? "displayOrder"
+                : "-createdAt",
+          limit: section === "legacy" ? 100 : 24,
+          page,
+        });
   const link = (target: number) => {
     const search = new URLSearchParams(
       Object.entries(query).filter((entry): entry is [string, string] =>

@@ -2,10 +2,18 @@ import type { GlobalConfig } from "payload";
 import { staff } from "@/lib/access";
 import { isStaff, type Actor } from "@/lib/domain";
 import { sections } from "@/lib/sections";
-import { invalidateSiteSettings } from "@/lib/site-cache";
+import { invalidatePublicHub, invalidateSiteSettings } from "@/lib/site-cache";
 const access = { read: () => true, update: staff };
 export const Home: GlobalConfig = {
   slug: "home",
+  hooks: {
+    afterChange: [
+      ({ doc }) => {
+        invalidatePublicHub();
+        return doc;
+      },
+    ],
+  },
   label: "Homepage",
   admin: { group: "Website" },
   access,

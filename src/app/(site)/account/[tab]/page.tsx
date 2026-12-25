@@ -1,3 +1,4 @@
+import { DesignSummary } from "@/components/DesignSummary";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getCMS, requireSession, mediaURL } from "@/lib/payload";
@@ -154,35 +155,79 @@ export default async function AccountTab({
       <p className="empty-state">Your profile is being prepared.</p>
     );
   } else if (tab === "courses") {
-    result = await payload.find({
-      collection: "enrollments",
-      where: own,
-      sort: "-createdAt",
-      depth: 1,
-      limit: 24,
-      page,
-      overrideAccess: false,
-      user,
-    });
-    content = result.docs.length ? (
-      <div className="record-list">
-        {result.docs.map((doc: any) => (
-          <div className="record-card" key={doc.id}>
-            <h2>{doc.course?.title || "Course"}</h2>
-            <p>{doc.course?.description}</p>
-            <Link className="btn-primary" href={"/learn/" + doc.course?.slug}>
-              Continue learning
-            </Link>
-          </div>
-        ))}
-      </div>
-    ) : (
-      <Empty
-        text="Your courses will be waiting here after you enrol."
-        href="/store?type=course"
-        label="Explore courses"
-      />
-    );
+    const [enrolled, passes] = await Promise.all([
+      payload.find({
+        collection: "enrollments",
+        select: { course: true },
+        populate: { courses: { title: true, description: true, slug: true } },
+        where: own,
+        sort: "-createdAt",
+        depth: 1,
+        limit: 24,
+        page,
+        overrideAccess: false,
+        user,
+      }),
+      payload.find({
+        collection: "entitlements",
+        where: {
+          and: [
+            own,
+            { active: { equals: true } },
+            { key: { equals: "course-preview:1:" + user.id } },
+            { course: { equals: 1 } },
+          ],
+        },
+        limit: 1,
+        depth: 0,
+        pagination: false,
+        select: { key: true },
+        overrideAccess: false,
+        user,
+      }),
+    ]);
+    result = enrolled;
+    const hasPreview =
+      passes.docs.length > 0 &&
+      page === 1 &&
+      !result.docs.some((r: any) => r.course?.slug === "web-design");
+    content =
+      result.docs.length || hasPreview ? (
+        <div className="record-list">
+          {hasPreview && (
+            <div className="record-card">
+              <span className="meta">Private preview · 8 weeks</span>
+              <h2>Web Design from Scratch</h2>
+              <DesignSummary user={user} course={1} preview />
+              <Link className="btn-primary" href="/learn/web-design?review=1">
+                Continue learning →
+              </Link>
+            </div>
+          )}
+          {result.docs.map((doc: any) => (
+            <div className="record-card" key={doc.id}>
+              <h2>{doc.course?.title || "Course"}</h2>
+              <p>{doc.course?.description}</p>
+              {doc.course?.slug === "web-design" && (
+                <DesignSummary
+                  user={user}
+                  course={doc.course.id}
+                  preview={false}
+                />
+              )}
+              <Link className="btn-primary" href={"/learn/" + doc.course?.slug}>
+                Continue learning
+              </Link>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty
+          text="Your courses will be waiting here after you enrol."
+          href="/store?type=course"
+          label="Explore courses"
+        />
+      );
   } else if (tab === "resources") {
     result = await payload.find({
       collection: "bookmarks",

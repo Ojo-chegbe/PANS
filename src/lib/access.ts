@@ -1,4 +1,4 @@
-import type { Access, FieldAccess, Where } from "payload";
+import type { Access, FieldAccess, PayloadRequest, Where } from "payload";
 import { isStaff, isAdmin, relationID, published, type Actor } from "./domain";
 export const staff: Access = ({ req }) => isStaff(req.user as Actor | null);
 export const administrator: Access = ({ req }) =>
@@ -51,19 +51,42 @@ export const mentorRequests: Access = ({ req }) =>
           ],
         } as Where)
       : false;
-export const privateFiles: Access = async ({ req }) => {
-  if (isStaff(req.user as Actor | null)) return true;
-  if (!req.user) return false;
-  const grants = await req.payload.find({
+// The same Payload request is passed through the outline, lesson and its files.
+// Never retain permissions across requests or share a result between principals.
+async function readGrants(req: PayloadRequest) {
+  return req.payload.find({
     collection: "entitlements",
     where: {
-      and: [{ owner: { equals: req.user.id } }, { active: { equals: true } }],
+      and: [{ owner: { equals: req.user!.id } }, { active: { equals: true } }],
     },
     limit: 500,
+    pagination: false,
     depth: 0,
     overrideAccess: true,
     req,
+    select: { course: true, files: true, key: true },
   });
+}
+const reads = new WeakMap<
+  object,
+  { owner: number; result: ReturnType<typeof readGrants> }
+>();
+export function activeGrants(req: PayloadRequest) {
+  const owner = req.user!.id;
+  // Payload clones requests during permission checks. Only a server-created
+  // per-operation object is shared across these clones.
+  const scope = req.context?.learningGrantScope;
+  const key = scope && typeof scope === "object" ? scope : req;
+  const existing = reads.get(key);
+  if (existing?.owner === owner) return existing.result;
+  const result = readGrants(req);
+  reads.set(key, { owner, result });
+  return result;
+}
+export const privateFiles: Access = async ({ req }) => {
+  if (isStaff(req.user as Actor | null)) return true;
+  if (!req.user) return false;
+  const grants = await activeGrants(req);
   const files = grants.docs.flatMap((grant) =>
     ((grant.files as unknown[]) || []).map(relationID).filter(Boolean),
   );
@@ -80,6 +103,8 @@ export const privateFiles: Access = async ({ req }) => {
         ],
       },
       limit: 1000,
+      pagination: false,
+      select: { attachments: true, videoFile: true },
       depth: 0,
       overrideAccess: true,
       req,

@@ -4,14 +4,18 @@ import { useEffect, useRef, useState } from "react";
 /** Reload the access-checked app URL to renew an expired R2 playback link. */
 export function CourseVideo({
   source,
+  initialSource,
   poster,
+  captions,
   refreshable,
 }: {
   source: string;
+  initialSource?: string;
   poster?: string;
+  captions?: string;
   refreshable: boolean;
 }) {
-  const [src, setSrc] = useState(source);
+  const [src, setSrc] = useState(initialSource || source);
   const [message, setMessage] = useState("");
   const video = useRef<HTMLVideoElement | null>(null);
   const pending = useRef<{ position: number; playing: boolean } | null>(null);
@@ -20,14 +24,14 @@ export function CourseVideo({
   const wasPlaying = useRef(false);
   const lastPosition = useRef(0);
   useEffect(() => {
-    setSrc(source);
+    setSrc(initialSource || source);
     automaticRetry.current = false;
     pending.current = null;
     loadedAt.current = Date.now();
     wasPlaying.current = false;
     lastPosition.current = 0;
     setMessage("");
-  }, [source]);
+  }, [source, initialSource]);
   function renew() {
     const player = video.current;
     if (!player) return;
@@ -113,7 +117,11 @@ export function CourseVideo({
             );
           }
         }}
-      />
+      >
+        {captions && (
+          <track kind="captions" srcLang="en" label="English" src={captions} />
+        )}
+      </video>
       {message && (
         <p className="form-note" role="status">
           {message}{" "}

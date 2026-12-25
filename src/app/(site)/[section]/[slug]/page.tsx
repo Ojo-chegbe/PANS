@@ -1,9 +1,16 @@
+import { DesignLanding } from "@/components/DesignLanding";
 import Link from "next/link";
 import { MediaImage } from "@/components/MediaImage";
 import { notFound } from "next/navigation";
 import { sections } from "@/lib/sections";
 import { presidentPath } from "@/lib/presidents";
-import { bySlug, getSession, list, mediaURL, getCMS } from "@/lib/payload";
+import {
+  publicDetail,
+  getSession,
+  list,
+  mediaURL,
+  getCMS,
+} from "@/lib/payload";
 import { PageIntro, Body, SafeExternalLink } from "@/components/Content";
 import { AddToBasket } from "@/components/Cart";
 import { ActionButton, ActionForm } from "@/components/ActionForm";
@@ -22,9 +29,12 @@ export async function generateMetadata({
 }) {
   const { section, slug } = await params;
   const config = sections[section];
-  const doc = config ? await bySlug(config.collection, slug) : undefined;
+  const doc = config ? await publicDetail(config.collection, slug) : undefined;
   return {
-    title: doc?.seo?.title || doc?.title || "Not found",
+    title:
+      section === "store" && slug === "web-design"
+        ? "Web Design from Scratch"
+        : doc?.seo?.title || doc?.title || "Not found",
     description: doc?.seo?.description || doc?.description,
     robots: doc?.seo?.noIndex ? { index: false, follow: false } : undefined,
   };
@@ -37,46 +47,102 @@ export default async function Detail({
   const { section, slug } = await params;
   const config = sections[section];
   if (!config) notFound();
-  const doc = await bySlug(config.collection, slug);
+  const [doc, user] = await Promise.all([
+    publicDetail(config.collection, slug),
+    getSession(),
+  ]);
   if (!doc) notFound();
-  const user = await getSession();
-  const payload = await getCMS();
+
   let aside: React.ReactNode = null;
   let extra: React.ReactNode = null;
   if (section === "store") {
-    let purchased = false;
-    if (user) {
-      const grants = await payload.count({
-        collection: "entitlements",
-        where: {
-          and: [
-            { owner: { equals: user.id } },
-            { product: { equals: doc.id } },
-            { active: { equals: true } },
-          ],
-        },
-        overrideAccess: true,
-      });
-      purchased = grants.totalDocs > 0;
-    }
     const courseID = relationID(doc.course);
-    const lessons = courseID
-      ? await payload.count({
-          collection: "lessons",
-          where: {
-            and: [
-              { course: { equals: courseID } },
-              { _status: { equals: "published" } },
-              { reviewStatus: { equals: "approved" } },
-            ],
-          },
-          overrideAccess: true,
-        })
-      : null;
+    const design = slug === "web-design" && doc.type === "course" && !!courseID;
+    const [grants, outline] = await Promise.all([
+      user
+        ? (await getCMS()).count({
+            collection: "entitlements",
+            where: {
+              and: [
+                { owner: { equals: user.id } },
+                design
+                  ? { course: { equals: courseID! } }
+                  : { product: { equals: doc.id } },
+                { active: { equals: true } },
+              ],
+            },
+            overrideAccess: true,
+          })
+        : null,
+      courseID && !design
+        ? (await getCMS()).find({
+            collection: "lessons",
+            where: {
+              and: [
+                { course: { equals: courseID } },
+                { _status: { equals: "published" } },
+                { reviewStatus: { equals: "approved" } },
+              ],
+            },
+            limit: 200,
+            pagination: false,
+            sort: "position",
+            depth: 0,
+            overrideAccess: true,
+            select: {
+              title: true,
+              module: true,
+              position: true,
+              preview: true,
+              slug: true,
+            },
+          })
+        : { docs: [] },
+    ]);
+    const purchased = Boolean(grants?.totalDocs);
     const available =
       doc.salesOpen !== false &&
       (doc.type !== "physical" || doc.stock > 0) &&
-      (doc.type !== "course" || Boolean(lessons?.totalDocs));
+      (doc.type !== "course" ||
+        (design ? doc.ready : Boolean(outline.docs.length)));
+    if (design) {
+      const access = purchased || isStaff(user as Actor | null);
+      return (
+        <DesignLanding
+          action={
+            access ? (
+              <Link className="wd-primary" href="/learn/web-design?review=1">
+                Continue learning →
+              </Link>
+            ) : available ? (
+              <AddToBasket
+                product={{
+                  id: doc.id,
+                  title: doc.title,
+                  price: doc.price,
+                  type: doc.type,
+                }}
+                label={doc.price === 0 ? "Add to your library" : "Enrol now"}
+                buyNow
+              />
+            ) : (
+              <>
+                <strong>Enrolment opens soon</strong>
+                {!user && (
+                  <Link
+                    className="wd-outline"
+                    href="/sign-in?next=%2Flearn%2Fweb-design%3Freview%3D1"
+                  >
+                    Sign in for existing access →
+                  </Link>
+                )}
+              </>
+            )
+          }
+          price={access ? "" : doc.price === 0 ? "Free" : money(doc.price)}
+        />
+      );
+    }
     aside = (
       <div className="surface detail-aside">
         <span className="meta">
@@ -163,31 +229,13 @@ export default async function Detail({
       const course =
         typeof doc.course === "object"
           ? doc.course
-          : await payload.findByID({
+          : await (
+              await getCMS()
+            ).findByID({
               collection: "courses",
               id: courseID,
               overrideAccess: false,
             });
-      const outline = await payload.find({
-        collection: "lessons",
-        where: {
-          and: [
-            { course: { equals: courseID } },
-            { _status: { equals: "published" } },
-            { reviewStatus: { equals: "approved" } },
-          ],
-        },
-        limit: 200,
-        depth: 0,
-        overrideAccess: true,
-        select: {
-          title: true,
-          module: true,
-          position: true,
-          preview: true,
-          slug: true,
-        },
-      });
       extra = (
         <section className="detail-section">
           <h2>What you will learn</h2>
@@ -220,7 +268,9 @@ export default async function Detail({
       );
     }
   } else if (section === "events") {
-    const registrations = await payload.count({
+    const registrations = await (
+      await getCMS()
+    ).count({
       collection: "registrations",
       where: {
         and: [

@@ -1,3 +1,5 @@
+import { unstable_cache } from "next/cache";
+import { PUBLIC_HUB_TAG } from "@/lib/site-cache";
 import Link from "next/link";
 import { MediaImage } from "@/components/MediaImage";
 import { getCMS, mediaURL, getSession } from "@/lib/payload";
@@ -9,15 +11,101 @@ import { presidentialArchiveSelect } from "@/lib/presidents";
 import { Gallery } from "@/components/Gallery";
 import { EventCard, ContentCard } from "@/components/Content";
 import { Input, Select, levels } from "@/components/Fields";
+async function loadHome(user?: Awaited<ReturnType<typeof getSession>>) {
+  const preview = Boolean(user);
+  const payload = await getCMS();
+  return Promise.all([
+    payload.findGlobal({
+      slug: "home",
+      overrideAccess: false,
+      draft: preview,
+      user: preview ? user : undefined,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "products",
+      select: { content: false },
+      sort: "displayOrder",
+      limit: 30,
+      depth: 1,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "leadership",
+      select: presidentialArchiveSelect,
+      sort: "-session",
+      limit: 100,
+      depth: 1,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "events",
+      select: { content: false },
+      sort: "startsAt",
+      limit: 4,
+      depth: 1,
+      where: { eventStatus: { not_equals: "cancelled" } },
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "photos",
+      sort: "position",
+      limit: 20,
+      depth: 1,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "projects",
+      select: { content: false },
+      limit: 1,
+      depth: 0,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "resources",
+      select: { content: false },
+      sort: "-createdAt",
+      limit: 3,
+      depth: 1,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "articles",
+      select: { content: false },
+      sort: "-createdAt",
+      limit: 3,
+      depth: 1,
+      overrideAccess: false,
+    }),
+    payload.find({
+      pagination: false,
+      collection: "opportunities",
+      select: { content: false },
+      sort: "-createdAt",
+      limit: 3,
+      depth: 0,
+      overrideAccess: false,
+    }),
+  ]);
+}
+const publicHome = unstable_cache(() => loadHome(), ["pans-home-v1"], {
+  tags: [PUBLIC_HUB_TAG],
+  revalidate: 30,
+});
 export default async function HomePage({
   searchParams,
 }: {
   searchParams: Promise<{ preview?: string }>;
 }) {
   const query = await searchParams;
-  const user = await getSession();
+  const user = query.preview === "true" ? await getSession() : null;
   const preview = query.preview === "true" && isStaff(user as Actor | null);
-  const payload = await getCMS();
   const [
     home,
     products,
@@ -28,77 +116,7 @@ export default async function HomePage({
     resources,
     articles,
     opportunities,
-  ] = await Promise.all([
-    payload.findGlobal({
-      slug: "home",
-      overrideAccess: false,
-      draft: preview,
-      user: preview ? user : undefined,
-    }),
-    payload.find({
-      collection: "products",
-      select: { content: false },
-      sort: "displayOrder",
-      limit: 30,
-      depth: 1,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "leadership",
-      select: presidentialArchiveSelect,
-      sort: "-session",
-      limit: 100,
-      depth: 1,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "events",
-      select: { content: false },
-      sort: "startsAt",
-      limit: 4,
-      depth: 1,
-      where: { eventStatus: { not_equals: "cancelled" } },
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "photos",
-      sort: "position",
-      limit: 20,
-      depth: 1,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "projects",
-      select: { content: false },
-      limit: 1,
-      depth: 0,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "resources",
-      select: { content: false },
-      sort: "-createdAt",
-      limit: 3,
-      depth: 1,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "articles",
-      select: { content: false },
-      sort: "-createdAt",
-      limit: 3,
-      depth: 1,
-      overrideAccess: false,
-    }),
-    payload.find({
-      collection: "opportunities",
-      select: { content: false },
-      sort: "-createdAt",
-      limit: 3,
-      depth: 0,
-      overrideAccess: false,
-    }),
-  ]);
+  ] = await (preview ? loadHome(user) : publicHome());
   const hero = home.hero || {};
   const project = projects.docs[0];
   const milestones = project?.milestones || [];

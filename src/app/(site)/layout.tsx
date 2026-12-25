@@ -3,6 +3,7 @@ import "./reference.css";
 import "./site.css";
 import "./presidents.css";
 import "./account-experience.css";
+import "./design-course.css";
 import { settings, getSession } from "@/lib/payload";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -12,6 +13,7 @@ import { CartProvider } from "@/components/Cart";
 export async function generateMetadata(): Promise<Metadata> {
   const site = await settings();
   return {
+    icons: { icon: "/pans-icon.svg" },
     metadataBase: new URL(
       process.env.NEXT_PUBLIC_SERVER_URL || "http://localhost:3000",
     ),

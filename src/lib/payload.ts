@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { safeNext } from "./domain";
 import type { RecordData } from "./domain";
 import { requestSession } from "./request-session";
-import { SITE_SETTINGS_TAG } from "./site-cache";
+import { PUBLIC_HUB_TAG, SITE_SETTINGS_TAG } from "./site-cache";
 export { mediaURL } from "./media";
 
 // Keep database drivers, the CMS schema and the upload stack off the startup
@@ -45,6 +45,7 @@ export const bySlug = cache(
   async (collection: string, slug: string, user?: any) => {
     const result = await list(collection, {
       where: { slug: { equals: slug } },
+      pagination: false,
       limit: 1,
       user,
     });
@@ -66,9 +67,7 @@ const cachedSettings = unstable_cache(readSettings, ["pans-site-settings-v1"], {
   revalidate: 60,
 });
 export const settings = cache(async function settings() {
-  return process.env.NODE_ENV === "production"
-    ? cachedSettings()
-    : readSettings();
+  return cachedSettings();
 });
 export async function pageIntro(
   key: string,
@@ -87,3 +86,78 @@ export async function pageIntro(
       : {}),
   };
 }
+
+// Only anonymous, unfiltered catalogue pages use this shared cache.
+export const publicListing = unstable_cache(
+  async (collection: string, sort: string, limit: number) =>
+    list(collection, {
+      select: { content: false },
+      where: {},
+      sort,
+      limit,
+      page: 1,
+    }),
+  ["pans-list-v1"],
+  { tags: [PUBLIC_HUB_TAG], revalidate: 30 },
+);
+
+// Keep the public sales card small. Never store the visitor's grant, draft
+// content or a signed file URL here.
+const designCard = unstable_cache(
+  async () => {
+    const db = await getCMS();
+    const product = (
+      await db.find({
+        collection: "products",
+        where: { slug: { equals: "web-design" } },
+        overrideAccess: false,
+        depth: 0,
+        limit: 1,
+        pagination: false,
+        select: {
+          title: true,
+          price: true,
+          course: true,
+          type: true,
+          salesOpen: true,
+          seo: true,
+          description: true,
+        },
+      })
+    ).docs[0];
+    if (!product || product.type !== "course" || !product.course) return null;
+    const course =
+      typeof product.course === "object" ? product.course.id : product.course;
+    const ready =
+      product.salesOpen !== false &&
+      !!(
+        await db.find({
+          collection: "lessons",
+          where: {
+            and: [
+              { course: { equals: course } },
+              { _status: { equals: "published" } },
+              { reviewStatus: { equals: "approved" } },
+            ],
+          },
+          overrideAccess: true,
+          limit: 1,
+          pagination: false,
+          depth: 0,
+          select: { position: true },
+        })
+      ).docs.length;
+    return { ...product, course, ready };
+  },
+  ["pans-design-card-v1"],
+  { tags: [PUBLIC_HUB_TAG], revalidate: 30 },
+);
+export const publicDetail = cache(
+  async (collection: string, slug: string): Promise<RecordData | undefined> => {
+    if (collection === "products" && slug === "web-design") {
+      const card = await designCard();
+      if (card) return card;
+    }
+    return bySlug(collection, slug);
+  },
+);

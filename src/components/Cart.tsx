@@ -48,6 +48,7 @@ export function CartProvider({
   const writes = useRef(Promise.resolve());
   const router = useRouter();
   const pathname = usePathname();
+  const lastPath = useRef(pathname);
   const guestKey = "pans-basket-guest-v3";
   useEffect(() => {
     let cancelled = false;
@@ -214,7 +215,13 @@ export function CartProvider({
     };
     window.addEventListener("focus", checkSession);
     document.addEventListener("visibilitychange", checkSession);
-    void checkSession();
+    // Initial basket hydration already checks the owner. Do not repeat it on ready changes.
+    if (lastPath.current !== pathname) {
+      lastPath.current = pathname;
+      // Guest carts live on this device. Sign-in reloads the layout. Keep the
+      // cross-tab focus checks and verify the account before checkout.
+      if (userID || pathname === "/checkout") void checkSession();
+    }
     return () => {
       active = false;
       window.removeEventListener("focus", checkSession);

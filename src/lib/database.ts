@@ -14,8 +14,16 @@ export function postgresConnection(connectionString: string) {
   return {
     pool: {
       connectionString,
+      // Allow local load tests to match the hosted pool ceiling.
+      ...(process.env.PANS_TEST_POOL_SIZE === "5" ? { max: 5 } : {}),
       ...(neon
-        ? { max: 5, connectionTimeoutMillis: 30_000, idleTimeoutMillis: 10_000 }
+        ? {
+            max: 5,
+            connectionTimeoutMillis: 30_000,
+            idleTimeoutMillis: 90_000,
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10000,
+          }
         : {}),
     },
     // Hosted data is changed by versioned migrations, not development auto-push.

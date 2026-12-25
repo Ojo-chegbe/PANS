@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { requestSession } from "@/lib/request-session";
 import { getCMS } from "@/lib/payload";
 import { checkOrigin, rateLimit } from "@/lib/security";
 import {
@@ -35,7 +36,11 @@ export async function POST(
       413,
     );
     const payload = await getCMS();
-    const { user } = await payload.auth({ headers: request.headers });
+    // The lesson action enforces its own document access policy. It does not need the admin permissions matrix.
+    const user =
+      action === "complete-lesson"
+        ? await requestSession(request.headers, async () => payload)
+        : (await payload.auth({ headers: request.headers })).user;
     const actor = user as Actor | null;
     const publicActions = [
       "register",

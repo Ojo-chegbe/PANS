@@ -1,3 +1,4 @@
+import { invalidatePublicHub } from "@/lib/site-cache";
 import path from "node:path";
 import { publicMediaHeaders } from "@/lib/media";
 import { isLocalPreview } from "@/lib/environment";
@@ -22,6 +23,7 @@ import {
   editableByOwner,
   mentorRequests,
   privateFiles,
+  activeGrants,
 } from "@/lib/access";
 import {
   isStaff,
@@ -501,17 +503,8 @@ Lessons.access!.read = async ({ req }) => {
   if (isStaff(req.user as Actor | null)) return true;
   const base = { and: [published, { preview: { equals: true } }] };
   if (!req.user) return base as any;
-  const grants = await req.payload.find({
-    collection: "entitlements",
-    where: {
-      and: [{ owner: { equals: req.user.id } }, { active: { equals: true } }],
-    },
-    limit: 500,
-    depth: 0,
-    overrideAccess: true,
-    req,
-  });
-  return {
+  const grants = await activeGrants(req);
+  const standard = {
     and: [
       published,
       {
@@ -525,7 +518,20 @@ Lessons.access!.read = async ({ req }) => {
         ],
       },
     ],
-  } as any;
+  };
+  // A preview invitation covers only the course and videos on its active grant.
+  const invitations = grants.docs.flatMap((grant) => {
+    const course = relationID(grant.course);
+    if (!course || grant.key !== `course-preview:${course}:${req.user!.id}`)
+      return [];
+    const ids = (grant.files || []).map(relationID).filter(Boolean);
+    return ids.length
+      ? [{ and: [{ course: { equals: course } }, { videoFile: { in: ids } }] }]
+      : [];
+  });
+  return (
+    invitations.length ? { or: [standard, ...invitations] } : standard
+  ) as any;
 };
 export const Resources = editorial("resources", [
   image,
@@ -908,6 +914,60 @@ export const Progress = operations(
     { name: "completedAt", type: "date", required: true },
   ],
   { admin: { group: "Learning" } },
+);
+
+const learnerFields: Field[] = [
+  { name: "key", type: "text", required: true, unique: true },
+  {
+    name: "course",
+    type: "relationship",
+    relationTo: "courses",
+    required: true,
+    index: true,
+  },
+  {
+    name: "preview",
+    type: "checkbox",
+    defaultValue: false,
+    required: true,
+    index: true,
+  },
+];
+export const LearningState = operations(
+  "learning-state",
+  [...learnerFields, { name: "snapshot", type: "json", required: true }],
+  {
+    lockDocuments: false,
+    admin: { group: "Learning", hidden: true },
+    access: { delete: nobody },
+  },
+);
+export const AssessmentAttempts = operations(
+  "assessment-attempts",
+  [
+    ...learnerFields,
+    { name: "week", type: "number", min: 1, max: 8, required: true },
+    { name: "score", type: "number", min: 0, max: 10, required: true },
+    { name: "total", type: "number", required: true },
+    { name: "answers", type: "json", required: true },
+    { name: "imported", type: "checkbox", defaultValue: false },
+  ],
+  {
+    lockDocuments: false,
+    admin: {
+      group: "Learning",
+      defaultColumns: [
+        "owner",
+        "week",
+        "score",
+        "total",
+        "preview",
+        "imported",
+        "createdAt",
+      ],
+    },
+    access: { delete: nobody },
+  },
 );
 export const Registrations = operations(
   "registrations",
@@ -1346,6 +1406,8 @@ export const allCollections = [
   Entitlements,
   Enrollments,
   Progress,
+  LearningState,
+  AssessmentAttempts,
   Registrations,
   EventInterests,
   MentorshipRequests,
@@ -1359,3 +1421,35 @@ export const allCollections = [
   Downloads,
   Carts,
 ];
+
+// Append without mutating the audit hook array shared by other collections.
+for (const collection of [
+  Media,
+  Products,
+  Courses,
+  Lessons,
+  Resources,
+  Articles,
+  Opportunities,
+  Events,
+  Leadership,
+  Albums,
+  Photos,
+  Projects,
+]) {
+  const hooks = (collection.hooks ??= {});
+  hooks.afterChange = [
+    ...(hooks.afterChange || []),
+    ({ doc }) => {
+      invalidatePublicHub();
+      return doc;
+    },
+  ];
+  hooks.afterDelete = [
+    ...(hooks.afterDelete || []),
+    ({ doc }) => {
+      invalidatePublicHub();
+      return doc;
+    },
+  ];
+}

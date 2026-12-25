@@ -1,4 +1,5 @@
-import type { Payload } from "payload";
+import { createLocalReq, type Payload } from "payload";
+import { activeGrants } from "@/lib/access";
 import { z } from "zod";
 import {
   assert,
@@ -342,30 +343,40 @@ export async function completeLesson(
   input: unknown,
 ) {
   const data = z.object({ lesson: id }).parse(input);
+  const accessReq = await createLocalReq(
+    { user: user as any, context: { learningGrantScope: {} } },
+    payload,
+  );
   const lesson = await payload.findByID({
     collection: "lessons",
     id: data.lesson,
     overrideAccess: false,
     user: user as any,
     depth: 0,
+    req: accessReq,
+    select: { course: true, _status: true },
   });
   assert(lesson._status === "published", "This lesson is not available.", 404);
-  const granted = await payload.count({
-    collection: "entitlements",
-    where: {
-      and: [
-        { owner: { equals: user.id } },
-        { course: { equals: relationID(lesson.course) } },
-        { active: { equals: true } },
-      ],
-    },
-    overrideAccess: true,
-  });
-  assert(
-    granted.totalDocs > 0,
-    "Enrol in this course to save your progress.",
-    403,
-  );
+  const courseID = relationID(lesson.course);
+  const grants = await activeGrants(accessReq);
+  const entitled =
+    courseID &&
+    (grants.docs.some((g) => relationID(g.course) === courseID) ||
+      (grants.docs.length >= 500 &&
+        (
+          await payload.count({
+            collection: "entitlements",
+            where: {
+              and: [
+                { owner: { equals: user.id } },
+                { course: { equals: courseID } },
+                { active: { equals: true } },
+              ],
+            },
+            overrideAccess: true,
+          })
+        ).totalDocs > 0));
+  assert(entitled, "Enrol in this course to save your progress.", 403);
   return transaction(
     payload,
     "progress:" + user.id + ":" + lesson.id,
@@ -373,12 +384,15 @@ export async function completeLesson(
       const key = user.id + ":" + lesson.id;
       const existing = await payload.find({
         collection: "progress",
+        pagination: false,
+        depth: 0,
+        select: { key: true },
         where: { key: { equals: key } },
         limit: 1,
         overrideAccess: true,
         req,
       });
-      if (!existing.totalDocs)
+      if (!existing.docs.length)
         await payload.create({
           collection: "progress",
           data: {

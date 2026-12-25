@@ -1,3 +1,4 @@
+import { requestSession } from "@/lib/request-session";
 import { getCMS } from "@/lib/payload";
 import { checkOrigin, rateLimit } from "@/lib/security";
 import { transaction } from "@/lib/transactions";
@@ -10,6 +11,7 @@ async function lines(payload: any, items: any[]) {
     collection: "products",
     where: { id: { in: ids } },
     limit: 40,
+    pagination: false,
     depth: 0,
     overrideAccess: false,
   });
@@ -32,17 +34,18 @@ async function lines(payload: any, items: any[]) {
   });
 }
 export async function GET(request: Request) {
-  const payload = await getCMS();
-  const { user } = await payload.auth({ headers: request.headers });
+  const user = await requestSession(request.headers, getCMS);
   if (!user)
     return Response.json(
       { owner: null, items: [] },
       { status: 401, headers: { "Cache-Control": "private, no-store" } },
     );
+  const payload = await getCMS();
   const cart = await payload.find({
     collection: "carts",
     where: { owner: { equals: user.id } },
     limit: 1,
+    pagination: false,
     depth: 0,
     overrideAccess: false,
     user,
@@ -56,7 +59,7 @@ export async function POST(request: Request) {
   try {
     checkOrigin(request);
     const payload = await getCMS();
-    const { user } = await payload.auth({ headers: request.headers });
+    const user = await requestSession(request.headers, async () => payload);
     assert(user, "Please sign in.", 401);
     await rateLimit(payload, "basket:" + user.id, 300, 15);
     const data = z

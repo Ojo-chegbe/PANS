@@ -26,3 +26,29 @@ const child = spawn(
 child.on("exit", (code) => process.exit(code || 0));
 process.on("SIGINT", () => child.kill("SIGINT"));
 process.on("SIGTERM", () => child.kill("SIGTERM"));
+
+// Warm public pages on this local process only. Never send session cookies,
+// call remote deployments or follow a redirect to an external destination.
+async function warmPreview() {
+  const base = "http://127.0.0.1:" + (url.port || 3000);
+  for (const path of [
+    "/",
+    "/store",
+    "/store/web-design",
+    "/learn/web-design",
+  ]) {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      const r = await fetch(base + path, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(20000),
+      });
+      await r.arrayBuffer();
+      if (!r.ok) console.warn("Preview warm-up", path, r.status);
+    } catch {
+      console.warn("Preview warm-up skipped", path);
+    }
+  }
+  console.log("Local public page warm-up finished.");
+}
+setTimeout(() => void warmPreview(), 2500).unref();

@@ -23,6 +23,27 @@ export async function rateLimit(
   const hashed = createHash("sha256")
     .update(key + ":" + bucket)
     .digest("hex");
+  // The internal PostgreSQL counter has a unique key and no collection hooks.
+  // One statement serialises competing increments and rejects a full bucket.
+  // Limit this fast path to course completions. Keep other flows unchanged.
+  const pool = (payload.db as { pool?: import("pg").Pool }).pool;
+  if (key.startsWith("complete-lesson:") && pool?.query) {
+    const result = await pool.query(
+      `INSERT INTO "rate_limits" ("key","count","expires_at")
+      VALUES ($1, 1, $2)
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = "rate_limits"."count" + 1, "updated_at" = now()
+      WHERE "rate_limits"."count" < $3
+      RETURNING "id"`,
+      [hashed, new Date((bucket + 1) * minutes * 60000), max],
+    );
+    if (!result.rowCount)
+      throw new DomainError(
+        "Too many attempts. Please try again in a few minutes.",
+        429,
+      );
+    return;
+  }
   await transaction(payload, "limit:" + hashed, async (req) => {
     const found = await payload.find({
       collection: "rate-limits",

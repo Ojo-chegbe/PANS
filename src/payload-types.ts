@@ -87,6 +87,8 @@ export interface Config {
     entitlements: Entitlement;
     enrollments: Enrollment;
     progress: Progress;
+    'learning-state': LearningState;
+    'assessment-attempts': AssessmentAttempt;
     registrations: Registration;
     'event-interests': EventInterest;
     'mentorship-requests': MentorshipRequest;
@@ -127,6 +129,8 @@ export interface Config {
     entitlements: EntitlementsSelect<false> | EntitlementsSelect<true>;
     enrollments: EnrollmentsSelect<false> | EnrollmentsSelect<true>;
     progress: ProgressSelect<false> | ProgressSelect<true>;
+    'learning-state': LearningStateSelect<false> | LearningStateSelect<true>;
+    'assessment-attempts': AssessmentAttemptsSelect<false> | AssessmentAttemptsSelect<true>;
     registrations: RegistrationsSelect<false> | RegistrationsSelect<true>;
     'event-interests': EventInterestsSelect<false> | EventInterestsSelect<true>;
     'mentorship-requests': MentorshipRequestsSelect<false> | MentorshipRequestsSelect<true>;
@@ -957,6 +961,54 @@ export interface Progress {
   lesson: number | Lesson;
   course: number | Course;
   completedAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "learning-state".
+ */
+export interface LearningState {
+  id: number;
+  owner?: (number | null) | User;
+  key: string;
+  course: number | Course;
+  preview: boolean;
+  snapshot:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assessment-attempts".
+ */
+export interface AssessmentAttempt {
+  id: number;
+  owner?: (number | null) | User;
+  key: string;
+  course: number | Course;
+  preview: boolean;
+  week: number;
+  score: number;
+  total: number;
+  answers:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  imported?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -2025,6 +2077,36 @@ export interface ProgressSelect<T extends boolean = true> {
   lesson?: T;
   course?: T;
   completedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "learning-state_select".
+ */
+export interface LearningStateSelect<T extends boolean = true> {
+  owner?: T;
+  key?: T;
+  course?: T;
+  preview?: T;
+  snapshot?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assessment-attempts_select".
+ */
+export interface AssessmentAttemptsSelect<T extends boolean = true> {
+  owner?: T;
+  key?: T;
+  course?: T;
+  preview?: T;
+  week?: T;
+  score?: T;
+  total?: T;
+  answers?: T;
+  imported?: T;
   updatedAt?: T;
   createdAt?: T;
 }
