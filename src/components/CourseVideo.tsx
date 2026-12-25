@@ -71,6 +71,9 @@ export function CourseVideo({
         controls
         playsInline
         controlsList="nodownload"
+        draggable={false}
+        onContextMenu={(event) => event.preventDefault()}
+        onDragStart={(event) => event.preventDefault()}
         preload="metadata"
         src={src}
         poster={poster}
