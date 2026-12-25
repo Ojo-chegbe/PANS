@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PayloadRequest } from "payload";
-import { activeGrants, privateFiles } from "../src/lib/access";
+import {
+  coursePlaybackAccess,
+  activeGrants,
+  privateFiles,
+} from "../src/lib/access";
 import { initialPlaybackURL } from "../src/lib/video-uploads";
 import type { File } from "../src/payload-types";
 
@@ -21,13 +25,14 @@ test("lesson and file checks share a read only for the same request and owner", 
   const [a, b] = await Promise.all([activeGrants(req), activeGrants(req)]);
   assert.equal(a, b);
   const policy = await privateFiles({ req });
-  assert.deepEqual((policy as any).or[2], { id: { in: [111] } });
+  assert.deepEqual((policy as any).and[0].or[2], { id: { in: [111] } });
+  assert.equal((policy as any).and[1].filename.not_in.length, 40);
   assert.equal(reads, 1);
   await activeGrants(request(11));
   assert.equal(reads, 2);
   req.user = request(12).user;
   const next = await privateFiles({ req });
-  assert.deepEqual((next as any).or[2], { id: { in: [112] } });
+  assert.deepEqual((next as any).and[0].or[2], { id: { in: [112] } });
   assert.equal(reads, 3);
   req.user = null;
   assert.equal(await privateFiles({ req }), false);
@@ -79,7 +84,7 @@ test("permission clones share grants only within a single lesson operation", asy
 test("file reads skip the membership scan only for directly granted IDs", async () => {
   let scans = 0;
   const req = {
-    context: { requestedCourseFiles: [12] },
+    context: { coursePlaybackAccess, requestedCourseFiles: [12] },
     user: { id: 5, roles: ["student"] },
     payload: {
       find: async ({ collection }: any) => {
@@ -121,4 +126,29 @@ test("unsupported sizes cannot produce alternate playback links", async () => {
     await initialPlaybackURL({ ...original, filename: "other.mp4" }, 720),
     undefined,
   );
+});
+
+test("all course videos expose only fixed HLS playlists", async () => {
+  const { protectedCourseFilenames, courseQualities } =
+    await import("../src/lib/course-qualities");
+  const { courseSources } = await import("../src/lib/video-uploads");
+  for (const filename of protectedCourseFilenames) {
+    const media = {
+      filename,
+      id: 42,
+      prefix: "files",
+      mimeType: "video/mp4",
+      _objectKey: "a".repeat(32),
+    } as File;
+    assert.equal(await initialPlaybackURL(media), undefined);
+    const result = await courseSources(media);
+    assert.equal(result.encrypted, true);
+    assert.deepEqual(
+      result.qualities?.map((q) => q.url),
+      [...courseQualities(filename), "original"].map(
+        (q) => "/api/course-stream/42/" + q + "/index.m3u8",
+      ),
+    );
+    assert.equal(result.source, result.qualities?.[0].url);
+  }
 });

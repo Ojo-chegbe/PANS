@@ -1,3 +1,4 @@
+import { protectedCourseFilenames } from "./course-qualities";
 import type { Access, FieldAccess, PayloadRequest, Where } from "payload";
 import { isStaff, isAdmin, relationID, published, type Actor } from "./domain";
 export const staff: Access = ({ req }) => isStaff(req.user as Actor | null);
@@ -83,7 +84,7 @@ export function activeGrants(req: PayloadRequest) {
   reads.set(key, { owner, result });
   return result;
 }
-export const privateFiles: Access = async ({ req }) => {
+const filePolicy: Access = async ({ req }) => {
   if (isStaff(req.user as Actor | null)) return true;
   if (!req.user) return false;
   const grants = await activeGrants(req);
@@ -134,5 +135,18 @@ export const privateFiles: Access = async ({ req }) => {
       { visibility: { equals: "members" } },
       { id: { in: files } },
     ],
+  } as Where;
+};
+
+export const coursePlaybackAccess = Symbol("coursePlaybackAccess");
+export const privateFiles: Access = async (args) => {
+  const policy = await filePolicy(args);
+  if (
+    typeof policy === "boolean" ||
+    args.req.context?.coursePlaybackAccess === coursePlaybackAccess
+  )
+    return policy;
+  return {
+    and: [policy, { filename: { not_in: protectedCourseFilenames } }],
   } as Where;
 };

@@ -1,3 +1,4 @@
+import { coursePlaybackAccess } from "@/lib/access";
 import { r2 } from "@/lib/video-uploads";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getCMS, getSession } from "@/lib/payload";
@@ -10,7 +11,11 @@ export async function GET(request: Request) {
   const payload = await getCMS();
   const { docs } = await payload.find({
     collection: "files",
-    context: { learningGrantScope: {}, requestedCourseFiles: [id] },
+    context: {
+      learningGrantScope: {},
+      coursePlaybackAccess,
+      requestedCourseFiles: [id],
+    },
     where: { id: { equals: id } },
     depth: 0,
     limit: 1,

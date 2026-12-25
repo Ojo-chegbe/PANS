@@ -48,3 +48,5 @@ export function courseQualities(filename?: string | null): PlaybackHeight[] {
     ? versions[filename]
     : [];
 }
+
+export const protectedCourseFilenames = Object.keys(versions);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 /** Reload the access-checked app URL to renew an expired R2 playback link. */
 export function CourseVideo({
+  encrypted = false,
   source,
   initialSource,
   qualities,
@@ -10,6 +11,7 @@ export function CourseVideo({
   captions,
   refreshable,
 }: {
+  encrypted?: boolean;
   source: string;
   initialSource?: string;
   qualities?: { label: string; url: string }[];
@@ -34,6 +36,54 @@ export function CourseVideo({
     lastPosition.current = 0;
     setMessage("");
   }, [source, initialSource]);
+
+  const [attempt, reconnect] = useState(0);
+  useEffect(() => {
+    const player = video.current;
+    if (!player || !encrypted) return;
+    let disposed = false;
+    let destroy = () => {};
+    function failed() {
+      if (disposed) return;
+      pending.current = null;
+      setMessage(
+        "Playback stopped. Check your connection or sign in again, then retry.",
+      );
+    }
+    if (player.canPlayType("application/vnd.apple.mpegurl")) {
+      player.src = src;
+      player.addEventListener("error", failed);
+    } else {
+      void import("hls.js")
+        .then(({ default: Hls }) => {
+          if (disposed) return;
+          if (!Hls.isSupported()) {
+            failed();
+            return;
+          }
+          const engine = new Hls({
+            maxBufferLength: 24,
+            maxMaxBufferLength: 40,
+            backBufferLength: 30,
+            startPosition: pending.current?.position ?? 0,
+          });
+          destroy = () => engine.destroy();
+          engine.on(Hls.Events.ERROR, (_, data) => {
+            if (data.fatal) failed();
+          });
+          engine.loadSource(src);
+          engine.attachMedia(player);
+        })
+        .catch(failed);
+    }
+    return () => {
+      disposed = true;
+      player.removeEventListener("error", failed);
+      destroy();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [encrypted, src, attempt]);
   function changeQuality(index: number) {
     const player = video.current;
     const option = qualities?.[index];
@@ -56,6 +106,10 @@ export function CourseVideo({
       playing: wasPlaying.current,
     };
     setMessage("Reconnecting to your video…");
+    if (encrypted) {
+      reconnect((n) => n + 1);
+      return;
+    }
     if (refreshable) {
       const url = new URL(source, window.location.origin);
       url.searchParams.set("playback", String(Date.now()));
@@ -75,11 +129,12 @@ export function CourseVideo({
         onContextMenu={(event) => event.preventDefault()}
         onDragStart={(event) => event.preventDefault()}
         preload="metadata"
-        src={src}
+        src={encrypted ? undefined : src}
         poster={poster}
         onPlay={() => {
           wasPlaying.current = true;
           if (
+            !encrypted &&
             refreshable &&
             Date.now() - loadedAt.current > 105 * 60_000 &&
             !pending.current
@@ -94,7 +149,7 @@ export function CourseVideo({
           wasPlaying.current = false;
         }}
         onTimeUpdate={() => {
-          if (video.current && !video.current.error)
+          if (!pending.current && video.current && !video.current.error)
             lastPosition.current = video.current.currentTime;
         }}
         onLoadedMetadata={() => {
@@ -117,6 +172,7 @@ export function CourseVideo({
           }
         }}
         onError={() => {
+          if (encrypted) return;
           if (
             refreshable &&
             !automaticRetry.current &&

@@ -1,3 +1,4 @@
+import { coursePlaybackAccess } from "@/lib/access";
 import { readState } from "@/services/learning";
 import { CourseRoom } from "@/components/CourseRoom";
 import { checks } from "@/lib/web-design-checks";
@@ -182,7 +183,7 @@ export default async function Learn({
       const included = await payload.find({
         collection: "files",
         req,
-        context: { requestedCourseFiles: fileIDs },
+        context: { coursePlaybackAccess, requestedCourseFiles: fileIDs },
         user: user || undefined,
         overrideAccess: false,
         where: { id: { in: fileIDs } },

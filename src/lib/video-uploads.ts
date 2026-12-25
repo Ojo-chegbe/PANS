@@ -381,8 +381,8 @@ export async function initialPlaybackURL(
   quality?: PlaybackHeight,
 ) {
   if (
-    (quality !== undefined &&
-      !courseQualities(file?.filename).includes(quality)) ||
+    quality !== undefined ||
+    courseQualities(file?.filename).length > 0 ||
     !process.env.S3_BUCKET ||
     file?.mimeType !== "video/mp4" ||
     file.prefix !== "files" ||
@@ -397,9 +397,7 @@ export async function initialPlaybackURL(
       r2(),
       new GetObjectCommand({
         Bucket: process.env.S3_BUCKET,
-        Key: quality
-          ? "playback/v1/" + file._objectKey + "/" + quality + ".mp4"
-          : "files/" + file._objectKey + "/" + file.filename,
+        Key: "files/" + file._objectKey + "/" + file.filename,
       }),
       { expiresIn: 7200 },
     );
@@ -410,27 +408,24 @@ export async function initialPlaybackURL(
 
 export async function courseSources(file: import("../payload-types").File) {
   const levels = courseQualities(file?.filename);
-  const urls = await Promise.all([
-    ...levels.map((level) => initialPlaybackURL(file, level)),
-    initialPlaybackURL(file),
-  ]);
-  const original = urls.pop();
-  if (!original) return {};
-  const variants = levels.flatMap((height, i) =>
-    urls[i] ? [{ label: height + "p", url: urls[i]! }] : [],
-  );
-  if (!variants.length) return { initialSource: original };
+
+  if (!levels.length) return { initialSource: await initialPlaybackURL(file) };
+  const url = (level: number | string) =>
+    "/api/course-stream/" + file.id + "/" + level + "/index.m3u8";
+  const source = url(levels[0]);
   return {
-    initialSource: variants[0].url,
+    source,
+    initialSource: source,
+    encrypted: true,
     qualities: [
-      ...variants,
+      ...levels.map((height) => ({ label: height + "p", url: url(height) })),
       {
         label: levels.includes(1080)
           ? "4K · Original"
           : /^web-design-2-[12]-/.test(file.filename ?? "")
             ? "720p · Original"
             : "1080p · Original",
-        url: original,
+        url: url("original"),
       },
     ],
   };
