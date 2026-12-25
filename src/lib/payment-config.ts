@@ -9,7 +9,14 @@ export function paymentConfigurationError(): string | undefined {
   const mode = process.env.PAYSTACK_MODE || "test";
   if (!["test", "live"].includes(mode))
     return "Set PAYSTACK_MODE to test or live.";
-  if (!process.env.PAYSTACK_SECRET_KEY?.startsWith(`sk_${mode}_`))
+  if (mode === "test" && process.env.VERCEL_ENV === "production")
+    return "Test transactions cannot grant access on the production site.";
+  if (
+    !process.env.PAYSTACK_SECRET_KEY?.startsWith(`sk_${mode}_`) &&
+    !(
+      mode === "test" && process.env.PAYSTACK_SECRET_KEY?.startsWith("rk_test_")
+    )
+  )
     return "Configure a Paystack secret key for the selected payment mode.";
   if (
     mode === "live" &&

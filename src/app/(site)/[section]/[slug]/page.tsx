@@ -1,3 +1,4 @@
+import { paymentConfigurationError } from "@/lib/payment-config";
 import { DesignLanding } from "@/components/DesignLanding";
 import Link from "next/link";
 import { MediaImage } from "@/components/MediaImage";
@@ -114,7 +115,8 @@ export default async function Detail({
               <Link className="wd-primary" href="/learn/web-design?review=1">
                 Continue learning →
               </Link>
-            ) : available ? (
+            ) : available &&
+              (doc.price === 0 || !paymentConfigurationError()) ? (
               <AddToBasket
                 product={{
                   id: doc.id,
@@ -127,7 +129,11 @@ export default async function Detail({
               />
             ) : (
               <>
-                <strong>Enrolment opens soon</strong>
+                <strong>
+                  {available
+                    ? "Online payment is currently unavailable"
+                    : "Enrolment opens soon"}
+                </strong>
                 {!user && (
                   <Link
                     className="wd-outline"

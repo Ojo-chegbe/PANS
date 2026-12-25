@@ -1574,6 +1574,8 @@ test(
         target.port = String(port);
         const response = await route.fetch({
           url: target.href,
+          // Preserve the browser's canonical site and cookie when proxying to the isolated port.
+          headers: { ...(await route.request().allHeaders()), origin },
           maxRedirects: 0,
         });
         await route.fulfill({ response });
@@ -1589,6 +1591,10 @@ test(
         },
       );
       assert.ok(login.ok());
+      assert(
+        (await context.cookies(origin)).some((c) => c.name === "payload-token"),
+        "Missing test login session",
+      );
       const page = await context.newPage();
       const { expect } = await import("@playwright/test");
       let submittedTotal: number | undefined;
@@ -1611,7 +1617,9 @@ test(
       await page
         .getByRole("button", { name: "Continue to secure payment" })
         .click();
-      await expect(page.getByRole("alert")).toContainText("price has changed");
+      await expect(page.locator("main").getByRole("alert")).toContainText(
+        "price has changed",
+      );
       assert.equal(submittedTotal, 150000);
       const cart = await payload.find({
         collection: "carts",
@@ -1837,5 +1845,124 @@ test(
     });
     assert.equal((await learningReport(payload, admin, true)).length, 1);
     assert.equal((await learningReport(payload, admin, false)).length, 2);
+  },
+);
+
+test(
+  "Paystack course purchase grants access exactly once after verification",
+  { timeout: 60000 },
+  async () => {
+    const original = globalThis.fetch,
+      key = process.env.PAYSTACK_SECRET_KEY;
+    const opts = { overrideAccess: true, context: system, depth: 0 };
+    const product = await payload.create({
+      ...opts,
+      collection: "products",
+      data: {
+        title: "Course checkout",
+        slug: "isolated-course-payment",
+        description: "Isolated course payment test.",
+        type: "course",
+        course: course.id,
+        price: 250000,
+        salesOpen: true,
+        _status: "published",
+        reviewStatus: "approved",
+      },
+    });
+    let reference = "",
+      status = "failed",
+      amount = 250000;
+    const grants = async () =>
+      (
+        await payload.count({
+          ...opts,
+          collection: "entitlements",
+          where: {
+            and: [
+              { owner: { equals: other.id } },
+              { product: { equals: product.id } },
+              { active: { equals: true } },
+            ],
+          },
+        })
+      ).totalDocs;
+    try {
+      process.env.PAYSTACK_SECRET_KEY = "sk_test_isolated";
+      globalThis.fetch = async (input, options) => {
+        const url = new URL(String(input));
+        assert.equal(url.hostname, "api.paystack.co");
+        if (url.pathname === "/transaction/initialize") {
+          const body = JSON.parse(String(options?.body));
+          assert.equal(body.amount, 250000);
+          assert.equal(body.currency, "NGN");
+          assert.equal(body.email, other.email);
+          assert.equal(
+            body.callback_url,
+            "http://localhost:3000/payment/return",
+          );
+          reference = body.reference;
+          return Response.json({
+            status: true,
+            data: {
+              authorization_url: "https://checkout.paystack.com/course-test",
+            },
+          });
+        }
+        assert.equal(url.pathname, "/transaction/verify/" + reference);
+        return Response.json({
+          status: true,
+          data: {
+            id: 8172871,
+            domain: "test",
+            reference,
+            amount,
+            currency: "NGN",
+            status,
+            customer: { email: other.email },
+          },
+        });
+      };
+      const result = await checkout(payload, other, {
+        items: [{ product: product.id, quantity: 1 }],
+        expectedTotal: 250000,
+      });
+      assert.equal(
+        result.redirect,
+        "https://checkout.paystack.com/course-test",
+      );
+      await assert.rejects(confirmPayment(payload, reference, other));
+      status = "success";
+      amount = 100;
+      await assert.rejects(confirmPayment(payload, reference, other));
+      assert.equal(await grants(), 0);
+      amount = 250000;
+      await assert.rejects(confirmPayment(payload, reference, student));
+      assert.equal(
+        (await confirmPayment(payload, reference, other)).paymentStatus,
+        "paid",
+      );
+      await confirmPayment(payload, reference);
+      assert.equal(await grants(), 1);
+      assert.equal(
+        (
+          await payload.count({
+            ...opts,
+            collection: "enrollments",
+            where: {
+              and: [
+                { owner: { equals: other.id } },
+                { course: { equals: course.id } },
+              ],
+            },
+          })
+        ).totalDocs,
+        1,
+      );
+    } finally {
+      globalThis.fetch = original;
+      if (key === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+      else process.env.PAYSTACK_SECRET_KEY = key;
+    }
   },
 );

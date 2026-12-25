@@ -157,3 +157,39 @@ test("request limits count raw bytes even with missing or dishonest content leng
     (error: any) => error.status === 413,
   );
 });
+
+test("production Vercel cannot grant purchases using test credentials", () => {
+  const before = process.env.VERCEL_ENV,
+    mode = process.env.PAYSTACK_MODE;
+  try {
+    process.env.VERCEL_ENV = "production";
+    process.env.PAYSTACK_MODE = "test";
+    assert.match(paymentConfigurationError() || "", /Test transactions/);
+  } finally {
+    if (before === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = before;
+    if (mode === undefined) delete process.env.PAYSTACK_MODE;
+    else process.env.PAYSTACK_MODE = mode;
+  }
+});
+test("course checkout requires a complete ordered video set", async () => {
+  const { completeDesignOutline } = await import("../src/lib/design-ready");
+  const all = Array.from({ length: 40 }, (_, i) => ({
+    position: i + 1,
+    videoFile: i + 41,
+  }));
+  assert(completeDesignOutline(all));
+  assert(!completeDesignOutline(all.slice(1)));
+  assert(
+    !completeDesignOutline([
+      ...all.slice(0, -1),
+      { position: 40, videoFile: 41 },
+    ]),
+  );
+  assert(
+    !completeDesignOutline([
+      ...all.slice(0, -1),
+      { position: 40, videoFile: null },
+    ]),
+  );
+});

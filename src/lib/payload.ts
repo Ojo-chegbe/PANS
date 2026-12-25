@@ -1,3 +1,4 @@
+import { designReady } from "./design-ready";
 import { headers } from "next/headers";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
@@ -129,27 +130,10 @@ const designCard = unstable_cache(
     const course =
       typeof product.course === "object" ? product.course.id : product.course;
     const ready =
-      product.salesOpen !== false &&
-      !!(
-        await db.find({
-          collection: "lessons",
-          where: {
-            and: [
-              { course: { equals: course } },
-              { _status: { equals: "published" } },
-              { reviewStatus: { equals: "approved" } },
-            ],
-          },
-          overrideAccess: true,
-          limit: 1,
-          pagination: false,
-          depth: 0,
-          select: { position: true },
-        })
-      ).docs.length;
+      product.salesOpen !== false && (await designReady(db, course));
     return { ...product, course, ready };
   },
-  ["pans-design-card-v1"],
+  ["pans-design-card-v2"],
   { tags: [PUBLIC_HUB_TAG], revalidate: 30 },
 );
 export const publicDetail = cache(

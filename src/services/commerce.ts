@@ -1,3 +1,4 @@
+import { designReady } from "@/lib/design-ready";
 import { randomUUID } from "node:crypto";
 import type { Payload, PayloadRequest } from "payload";
 import {
@@ -335,6 +336,16 @@ export async function checkout(
         }
       }
       if (item.type === "course") {
+        if (
+          latest.docs.find((p) => p.id === item.product)?.slug === "web-design"
+        ) {
+          assert(
+            item.course &&
+              (await designReady(payload, Number(item.course), req)),
+            "This course is not ready for enrolment yet.",
+          );
+          continue;
+        }
         const count = await payload.count({
           collection: "lessons",
           where: {
