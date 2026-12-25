@@ -90,6 +90,16 @@ export const privateFiles: Access = async ({ req }) => {
   const files = grants.docs.flatMap((grant) =>
     ((grant.files as unknown[]) || []).map(relationID).filter(Boolean),
   );
+  // Only skip the broader published-lesson lookup if every requested
+  // file is already on the active grant. Still return a restricted policy.
+  const requested = req.context?.requestedCourseFiles;
+  if (
+    Array.isArray(requested) &&
+    requested.length > 0 &&
+    requested.every((id) => typeof id === "number" && files.includes(id))
+  ) {
+    return { id: { in: requested } } as Where;
+  }
   const courseIDs = grants.docs
     .map((grant) => relationID(grant.course))
     .filter(Boolean);

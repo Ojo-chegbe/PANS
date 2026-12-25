@@ -10,6 +10,7 @@ export async function GET(request: Request) {
   const payload = await getCMS();
   const { docs } = await payload.find({
     collection: "files",
+    context: { learningGrantScope: {}, requestedCourseFiles: [id] },
     where: { id: { equals: id } },
     depth: 0,
     limit: 1,

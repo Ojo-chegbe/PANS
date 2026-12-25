@@ -3,7 +3,7 @@ import { CourseRoom } from "@/components/CourseRoom";
 import { checks } from "@/lib/web-design-checks";
 import { weeks } from "@/lib/web-design";
 import { LessonPending } from "@/components/LessonPending";
-import { initialPlaybackURL } from "@/lib/video-uploads";
+import { courseSources } from "@/lib/video-uploads";
 import { createLocalReq } from "payload";
 import { activeGrants } from "@/lib/access";
 import { isStaff, relationID } from "@/lib/domain";
@@ -142,7 +142,7 @@ export default async function Learn({
         draft: reviewing,
         overrideAccess: false,
         user: user || undefined,
-        depth: 1,
+        depth: 0,
       })
     ).docs[0];
   const early =
@@ -165,6 +165,42 @@ export default async function Learn({
   if (selected && (reviewing || selected.preview || grants.length))
     lesson =
       loaded?.id === selected.id ? loaded : await loadLesson(selected.id);
+  // Resolve only this lesson's files in one policy-checked request. The
+  // server never signs a raw relationship ID or a missing file.
+  if (lesson) {
+    const fileIDs = Array.from(
+      new Set(
+        [
+          lesson.videoFile,
+          ...(lesson.attachments ?? []).map((a: any) => a.file),
+        ]
+          .map(relationID)
+          .filter((n): n is number => !!n),
+      ),
+    );
+    if (fileIDs.length) {
+      const included = await payload.find({
+        collection: "files",
+        req,
+        context: { requestedCourseFiles: fileIDs },
+        user: user || undefined,
+        overrideAccess: false,
+        where: { id: { in: fileIDs } },
+        pagination: false,
+        depth: 0,
+        limit: fileIDs.length,
+      });
+      const byID = new Map(included.docs.map((item) => [item.id, item]));
+      lesson = {
+        ...lesson,
+        videoFile: byID.get(relationID(lesson.videoFile)!),
+        attachments: (lesson.attachments ?? []).map((a: any) => ({
+          ...a,
+          file: byID.get(relationID(a.file)!),
+        })),
+      };
+    }
+  }
   const completed = new Set(
     progress.docs.map((x: any) =>
       String(typeof x.lesson === "object" ? x.lesson.id : x.lesson),
@@ -190,9 +226,7 @@ export default async function Learn({
           <CourseVideo
             key={lesson.id}
             source={mediaURL(lesson.videoFile)}
-            initialSource={
-              user ? await initialPlaybackURL(lesson.videoFile) : undefined
-            }
+            {...(user ? await courseSources(lesson.videoFile) : {})}
             captions={
               lesson.videoFile.filename?.startsWith("web-design-")
                 ? "/api/course-captions?id=" + lesson.videoFile.id

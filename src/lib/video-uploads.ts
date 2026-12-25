@@ -1,3 +1,4 @@
+import { courseQualities, type PlaybackHeight } from "./course-qualities";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   S3Client,
@@ -377,8 +378,11 @@ export async function abortVideoUpload(payload: Payload, ticket: Ticket) {
 // Keep the same lifetime and key layout as the Payload signed download handler.
 export async function initialPlaybackURL(
   file: import("../payload-types").File,
+  quality?: PlaybackHeight,
 ) {
   if (
+    (quality !== undefined &&
+      !courseQualities(file?.filename).includes(quality)) ||
     !process.env.S3_BUCKET ||
     file?.mimeType !== "video/mp4" ||
     file.prefix !== "files" ||
@@ -393,11 +397,41 @@ export async function initialPlaybackURL(
       r2(),
       new GetObjectCommand({
         Bucket: process.env.S3_BUCKET,
-        Key: "files/" + file._objectKey + "/" + file.filename,
+        Key: quality
+          ? "playback/v1/" + file._objectKey + "/" + quality + ".mp4"
+          : "files/" + file._objectKey + "/" + file.filename,
       }),
       { expiresIn: 7200 },
     );
   } catch {
     return undefined;
   }
+}
+
+export async function courseSources(file: import("../payload-types").File) {
+  const levels = courseQualities(file?.filename);
+  const urls = await Promise.all([
+    ...levels.map((level) => initialPlaybackURL(file, level)),
+    initialPlaybackURL(file),
+  ]);
+  const original = urls.pop();
+  if (!original) return {};
+  const variants = levels.flatMap((height, i) =>
+    urls[i] ? [{ label: height + "p", url: urls[i]! }] : [],
+  );
+  if (!variants.length) return { initialSource: original };
+  return {
+    initialSource: variants[0].url,
+    qualities: [
+      ...variants,
+      {
+        label: levels.includes(1080)
+          ? "4K · Original"
+          : /^web-design-2-[12]-/.test(file.filename ?? "")
+            ? "720p · Original"
+            : "1080p · Original",
+        url: original,
+      },
+    ],
+  };
 }

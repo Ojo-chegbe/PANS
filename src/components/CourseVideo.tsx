@@ -5,12 +5,14 @@ import { useEffect, useRef, useState } from "react";
 export function CourseVideo({
   source,
   initialSource,
+  qualities,
   poster,
   captions,
   refreshable,
 }: {
   source: string;
   initialSource?: string;
+  qualities?: { label: string; url: string }[];
   poster?: string;
   captions?: string;
   refreshable: boolean;
@@ -32,6 +34,16 @@ export function CourseVideo({
     lastPosition.current = 0;
     setMessage("");
   }, [source, initialSource]);
+  function changeQuality(index: number) {
+    const player = video.current;
+    const option = qualities?.[index];
+    if (!player || !option || option.url === src) return;
+    pending.current = { position: player.currentTime, playing: !player.paused };
+    lastPosition.current = player.currentTime;
+    automaticRetry.current = false;
+    setMessage("");
+    setSrc(option.url);
+  }
   function renew() {
     const player = video.current;
     if (!player) return;
@@ -50,6 +62,7 @@ export function CourseVideo({
       setSrc(url.href);
     } else player.load();
   }
+  const activeQuality = qualities?.findIndex((q) => q.url === src) ?? -1;
   return (
     <>
       <video
@@ -107,7 +120,19 @@ export function CourseVideo({
             video.current?.error?.code !== 3
           ) {
             automaticRetry.current = true;
-            renew();
+            const original = qualities?.[qualities.length - 1];
+            if (
+              original &&
+              qualities?.some((q) => q.url === src) &&
+              original.url !== src
+            ) {
+              pending.current = {
+                position: lastPosition.current,
+                playing: wasPlaying.current,
+              };
+              setMessage("Loading the original video…");
+              setSrc(original.url);
+            } else renew();
           } else {
             pending.current = null;
             setMessage(
@@ -122,6 +147,21 @@ export function CourseVideo({
           <track kind="captions" srcLang="en" label="English" src={captions} />
         )}
       </video>
+      {qualities && qualities.length > 1 && (
+        <label className="wd-quality">
+          Video quality
+          <select
+            value={activeQuality < 0 ? qualities.length - 1 : activeQuality}
+            onChange={(e) => changeQuality(Number(e.currentTarget.value))}
+          >
+            {qualities.map((q, i) => (
+              <option key={q.label} value={i}>
+                {q.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {message && (
         <p className="form-note" role="status">
           {message}{" "}

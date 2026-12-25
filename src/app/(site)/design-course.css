@@ -702,3 +702,28 @@
   color: #992915;
   margin: 12px 0;
 }
+
+.wd-quality {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.wd-quality select {
+  width: auto;
+  min-height: 38px;
+  border: 1px solid #cad6d1;
+  color: #15332c;
+  border-radius: 10px;
+  background: #fff;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.wd-quality select:focus-visible {
+  outline: 2px solid #147b60;
+  outline-offset: 3px;
+}

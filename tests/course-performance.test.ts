@@ -75,3 +75,50 @@ test("permission clones share grants only within a single lesson operation", asy
   await activeGrants({ ...req, user: { id: 5 } } as unknown as PayloadRequest);
   assert.equal(reads, 3);
 });
+
+test("file reads skip the membership scan only for directly granted IDs", async () => {
+  let scans = 0;
+  const req = {
+    context: { requestedCourseFiles: [12] },
+    user: { id: 5, roles: ["student"] },
+    payload: {
+      find: async ({ collection }: any) => {
+        if (collection === "entitlements")
+          return { docs: [{ files: [12], course: 1 }] };
+        scans++;
+        return { docs: [] };
+      },
+    },
+  } as unknown as PayloadRequest;
+  assert.deepEqual(await privateFiles({ req }), { id: { in: [12] } });
+  assert.equal(scans, 0);
+  req.context.requestedCourseFiles = [12, 13];
+  const policy = await privateFiles({ req });
+  assert.equal(scans, 1);
+  assert.deepEqual((policy as any).or[2], { id: { in: [12] } });
+});
+
+test("alternate video sizes are tied to one specific upload", async () => {
+  const { courseQualities } = await import("../src/lib/course-qualities");
+  assert.deepEqual(courseQualities("web-design-3-6-c3534abf.mp4"), [720, 1080]);
+  assert.deepEqual(courseQualities("web-design-3-6-01234567.mp4"), []);
+  assert.deepEqual(courseQualities("__proto__"), []);
+  assert.deepEqual(courseQualities("web-design-1-1-bfe26ff6.mp4"), [720]);
+  assert.deepEqual(courseQualities("web-design-2-1-9c6a4879.mp4"), [540]);
+  assert.deepEqual(courseQualities("web-design-4-2-d9a67444.mp4"), [540]);
+  assert.deepEqual(courseQualities("web-design-5-2-688a5cbd.mp4"), [540, 720]);
+  assert.deepEqual(courseQualities(undefined), []);
+});
+test("unsupported sizes cannot produce alternate playback links", async () => {
+  const original = {
+    mimeType: "video/mp4",
+    filename: "web-design-1-1-bfe26ff6.mp4",
+    prefix: "files",
+    _objectKey: "a".repeat(32),
+  } as File;
+  assert.equal(await initialPlaybackURL(original, 1080), undefined);
+  assert.equal(
+    await initialPlaybackURL({ ...original, filename: "other.mp4" }, 720),
+    undefined,
+  );
+});

@@ -220,9 +220,14 @@ export function CourseRoom({
     };
     let played = false,
       last = -1,
-      at = 0;
+      at = Date.now();
     const sync = (seconds: number) => {
-      if (!played || seconds === last) return;
+      if (
+        !played ||
+        seconds === last ||
+        (seconds === 0 && last === -1 && !v.ended)
+      )
+        return;
       last = seconds;
       at = Date.now();
       void send({ type: "video", seconds }).catch(() => {
@@ -234,12 +239,13 @@ export function CourseRoom({
       if (Date.now() - at > 45000) sync(Math.floor(v.currentTime));
     };
     const pause = () => {
-      if (!v.ended) sync(Math.floor(v.currentTime));
+      if (!v.ended && !v.seeking && v.readyState >= 1)
+        sync(Math.floor(v.currentTime));
     };
     const play = () => {
+      if (!played) at = Date.now();
       played = true;
       resume(id);
-      update();
     };
     const end = () => {
       sync(0);

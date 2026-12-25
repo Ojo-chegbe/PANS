@@ -220,7 +220,11 @@ export function CartProvider({
       lastPath.current = pathname;
       // Guest carts live on this device. Sign-in reloads the layout. Keep the
       // cross-tab focus checks and verify the account before checkout.
-      if (userID || pathname === "/checkout") void checkSession();
+      if (
+        (userID && !pathname.startsWith("/learn/")) ||
+        pathname === "/checkout"
+      )
+        void checkSession();
     }
     return () => {
       active = false;
